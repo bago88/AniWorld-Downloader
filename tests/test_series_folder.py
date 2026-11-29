@@ -6,6 +6,7 @@ import pytest
 
 from aniworld.models import AniworldEpisode, SerienstreamEpisode
 
+RENDERED = "Example (2025-2026) [imdbid-tt100]"
 TEMPLATE = (
     "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"
 )
@@ -59,17 +60,31 @@ def test_the_rendered_folder_wins_when_it_exists(episode, tmp_path):
 
 def test_another_series_with_the_same_title_is_left_alone(episode, tmp_path):
     _folder(tmp_path, "Example (1999) (1999-2001) [imdbid-tt999]")
-    assert (
-        _series_folder_of(episode()) == tmp_path / "Example (2025-2026) [imdbid-tt100]"
-    )
+    assert _series_folder_of(episode()) == tmp_path / RENDERED
 
 
-def test_two_candidate_folders_are_not_guessed_between(episode, tmp_path):
-    _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
-    _folder(tmp_path, "Example (2024-2025) [imdbid-tt100]")
-    assert (
-        _series_folder_of(episode()) == tmp_path / "Example (2025-2026) [imdbid-tt100]"
+def test_of_several_old_folders_the_newest_is_used(episode, tmp_path):
+    _folder(tmp_path, "Example (2024-2024) [imdbid-tt100]")
+    newest = _folder(tmp_path, "Example (2024-2025) [imdbid-tt100]")
+    assert _series_folder_of(episode()) == newest
+
+
+def test_a_longer_title_with_the_same_imdb_id_is_left_alone(episode, tmp_path):
+    """AniWorld lists some spin-offs under the main series' IMDb id."""
+    _folder(tmp_path, "Example Kai (2020-2021) [imdbid-tt100]")
+    assert _series_folder_of(episode()) == tmp_path / RENDERED
+
+
+def test_other_placeholders_in_the_folder_still_have_to_match(
+    episode, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title} ({year}) [imdbid-{imdbid}] {language}/{title} S{season}E{episode}.mkv",
     )
+    _folder(tmp_path, "Example (2025-2025) [imdbid-tt100] German Sub")
+    expected = tmp_path / "Example (2025-2026) [imdbid-tt100] German Dub"
+    assert episode()._episode_path.parent == expected
 
 
 def test_without_an_imdb_id_the_template_decides(episode, tmp_path):

@@ -2,9 +2,10 @@
 
 import os
 import re
+import time
 from pathlib import Path
 
-from ...config import NAMING_TEMPLATE
+from ...config import NAMING_TEMPLATE, logger
 from .common import clean_title
 from .numbering import (
     downloaded_episode_owners,
@@ -43,28 +44,57 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     return base, folder / f"{filename.format(**values)}.{episode._file_extension}"
 
 
+_YEARS = r"\d{4}(?:-\d{4})?"
+_FOLDER_CACHE_SECONDS = 30
+_folder_cache = {}
+
+
 def _series_folder(root, part, values):
     """The rendered series folder, or the one this series already has on disk.
 
     The year span in the default template grows while a series airs, so a new
-    episode would otherwise start a second folder next to the first one. Only a
-    single folder with the same title and IMDb tag is reused.
+    episode would otherwise start a second folder next to the first one. A
+    folder is reused when it differs from the rendered one only in its years
+    and the series has an IMDb id to tell it apart from a same-titled one.
     """
     rendered = root / part.format(**values)
-    imdb = values["imdbid"]
-    if not imdb or "{imdbid}" not in part or rendered.is_dir():
+    if not values["imdbid"] or "{imdbid}" not in part or "{year}" not in part:
         return rendered
-    tag = f"[imdbid-{imdb}]"
-    title = str(values["title"] or "")
     try:
-        matches = [
-            entry
-            for entry in root.iterdir()
-            if entry.is_dir() and tag in entry.name and entry.name.startswith(title)
-        ]
+        if rendered.is_dir():
+            return rendered
+        return _existing_series_folder(root, part, values) or rendered
     except OSError:
         return rendered
-    return matches[0] if len(matches) == 1 else rendered
+
+
+def _existing_series_folder(root, part, values):
+    """Newest folder matching the rendered part with any years.
+
+    Paths are rendered many times per episode, so the listing is kept briefly.
+    """
+    marker = "\0"
+    prefix, _, suffix = part.format(**{**values, "year": marker}).partition(marker)
+    pattern = re.compile(re.escape(prefix) + _YEARS + re.escape(suffix))
+    key = (str(root), pattern.pattern)
+    now = time.monotonic()
+    cached = _folder_cache.get(key)
+    if cached and now - cached[0] < _FOLDER_CACHE_SECONDS:
+        return cached[1]
+    matches = sorted(
+        entry
+        for entry in root.iterdir()
+        if pattern.fullmatch(entry.name) and entry.is_dir()
+    )
+    if len(matches) > 1:
+        logger.warning(
+            "%d folders for one series, saving into the newest: %s",
+            len(matches),
+            matches[-1].name,
+        )
+    found = matches[-1] if matches else None
+    _folder_cache[key] = (now, found)
+    return found
 
 
 def legacy_numbered_episode_paths(episode):
