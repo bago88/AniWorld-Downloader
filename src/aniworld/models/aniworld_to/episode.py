@@ -242,6 +242,14 @@ class AniworldEpisode:
         return self.__episode_number
 
     @property
+    def listed_episode_number(self):
+        """episode_number from the season listing alone, never fetching this page."""
+        if self.__episode_number is not None:
+            return self.__episode_number
+        number = None if self.is_movie else episode_number_from_title(self.__title_en)
+        return number if number is not None else self.season_episode_number
+
+    @property
     def season_episode_number(self):
         """Original season index used by URLs and season-specific metadata."""
         if self.__season_episode_number is None:

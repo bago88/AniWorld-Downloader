@@ -30,6 +30,8 @@
   const selectAll = el("selectAll");
   const downloadSelectedBtn = el("downloadSelectedBtn");
   const downloadAllBtn = el("downloadAllBtn");
+  const downloadMissingBtn = el("downloadMissingBtn");
+  const downloadButtons = [downloadSelectedBtn, downloadMissingBtn, downloadAllBtn];
 
   const thumb = el("segmentedThumb");
   const siteButtons = Array.from(document.querySelectorAll(".segmented-btn"));
@@ -519,11 +521,26 @@
     }
   }
 
-  // Hide language options the title does not actually offer. The probe only
-  // sees the first episode, so this can be switched off in the settings.
+  // Languages the checked episodes have, read from their season lists
+  function checkedEpisodeLanguages() {
+    if (currentSite === "mangafire") return [];
+    const checked = new Set(collectEpisodes(false));
+    const languages = new Set();
+    Object.values(episodeCache).forEach((episodes) => {
+      episodes
+        .filter((episode) => checked.has(episode.url))
+        .forEach((episode) => (episode.available_languages || []).forEach((l) => languages.add(l)));
+    });
+    return [...languages];
+  }
+
+  // Hide language options the title does not actually offer: those of the
+  // checked episodes, or else of the first episode. Can be switched off in
+  // the settings.
   function restrictLanguages() {
-    if (!availableProviders || window.SHOW_ALL_LANGUAGES) return;
-    const offered = Object.keys(availableProviders);
+    if (window.SHOW_ALL_LANGUAGES) return;
+    const checked = checkedEpisodeLanguages();
+    const offered = checked.length ? checked : Object.keys(availableProviders || {});
     if (!offered.length) return;
 
     const previous = languageSelect.value;
@@ -562,6 +579,7 @@
     const manga = isMangaFire(url);
     languageProviderRow.hidden = Boolean(fixed) || manga;
     mangaFireRow.hidden = !manga;
+    downloadMissingBtn.hidden = manga;
     if (!fixed && !manga) {
       rebuildLanguageOptions();
       fillProviderSelect(["megakino", "moflix"].includes(currentSite) ? [] : window.STATIC_PROVIDERS);
@@ -674,7 +692,7 @@
       section.dataset.index = String(index);
       section.innerHTML = `
         <div class="season-header${index === 0 ? " expanded" : ""}">
-          <span class="season-label"><span class="arrow">&#9654;</span> ${esc(seasonLabel(season))}</span>
+          <span class="season-label"><span class="arrow">&#9654;</span> ${esc(seasonLabel(season))}${season.downloaded ? ' <span class="ep-done">&#10003;</span>' : ""}</span>
           <label class="checkbox" style="margin:0">
             <input type="checkbox" data-season-all="${index}" />
             <span>${t("index.all", "All")}</span>
@@ -816,6 +834,8 @@
         });
     }
     syncSelectAll();
+    restrictLanguages();
+    updateProviderSelect();
   });
 
   function syncSelectAll() {
@@ -828,6 +848,8 @@
     accordion.querySelectorAll("input[type=checkbox]").forEach((box) => {
       box.checked = selectAll.checked;
     });
+    restrictLanguages();
+    updateProviderSelect();
   });
 
   async function loadAllSeasons() {
@@ -871,51 +893,89 @@
     }));
   }
 
-  async function startDownload(all) {
-    if (all) {
+  // Episodes without the downloaded checkmark, minus those the season list
+  // says are not out in this language
+  function missingEpisodes(language) {
+    let skipped = 0;
+    const urls = [];
+    Object.keys(episodeCache)
+      .sort((a, b) => a - b)
+      .forEach((index) => {
+        episodeCache[index]
+          .filter((episode) => !episode.downloaded)
+          .forEach((episode) => {
+            const languages = episode.available_languages || [];
+            if (languages.length && !languages.includes(language)) skipped += 1;
+            else urls.push(episode.url);
+          });
+      });
+    return { urls, skipped };
+  }
+
+  // mode: "selected", "missing" or "all"
+  async function startDownload(mode) {
+    if (mode !== "selected") {
       episodeSpinner.classList.add("active");
       await loadAllSeasons();
       episodeSpinner.classList.remove("active");
     }
 
-    const episodes = collectEpisodes(all);
+    const fixed = fixedStream(seriesUrl);
+    const manga = isMangaFire(seriesUrl);
+    const language = fixed ? fixed.language : manga ? "MangaFire" : languageSelect.value;
+    let skipped = 0;
+    let episodes;
+    if (mode === "missing") {
+      ({ urls: episodes, skipped } = missingEpisodes(language));
+    } else {
+      episodes = collectEpisodes(mode === "all");
+    }
     if (!episodes.length) {
-      showToast(
-        all
-          ? t("index.no_episodes", "No episodes available.")
-          : t("index.no_episodes_selected", "No episodes selected.")
-      );
+      const empty = {
+        all: t("index.no_episodes", "No episodes available."),
+        selected: t("index.no_episodes_selected", "No episodes selected."),
+        missing: t("index.nothing_missing", "Every episode is already downloaded.")
+      };
+      showToast(empty[mode]);
+      if (skipped) showSkipped(skipped);
       return;
     }
 
-    const fixed = fixedStream(seriesUrl);
-    const manga = isMangaFire(seriesUrl);
     const body = {
       episodes,
       title: seriesTitle,
       series_url: seriesUrl,
-      language: fixed ? fixed.language : manga ? "MangaFire" : languageSelect.value,
+      language,
       provider: fixed ? fixed.provider : manga ? "MangaFire" : providerSelect.value
     };
     if (manga) body.mangafire_format = el("mangaFireFormat").value;
     if (customPathSelect.value) body.custom_path_id = Number(customPathSelect.value);
 
-    downloadAllBtn.disabled = true;
-    downloadSelectedBtn.disabled = true;
+    downloadButtons.forEach((button) => (button.disabled = true));
     try {
       await apiSend("/api/download", "POST", body);
       showToast(t("index.queued", "Added to download queue"));
+      if (skipped) showSkipped(skipped);
       if (window.refreshQueue) window.refreshQueue();
     } catch (error) {
       showToast(error.message);
     } finally {
-      downloadAllBtn.disabled = false;
-      downloadSelectedBtn.disabled = false;
+      downloadButtons.forEach((button) => (button.disabled = false));
     }
   }
 
-  downloadSelectedBtn.addEventListener("click", () => startDownload(false));
-  downloadAllBtn.addEventListener("click", () => startDownload(true));
+  function showSkipped(count) {
+    showToast(
+      t(
+        "index.missing_skipped",
+        "{count} missing episodes are not out in this language and were skipped."
+      ).replace("{count}", count)
+    );
+  }
+
+  downloadSelectedBtn.addEventListener("click", () => startDownload("selected"));
+  downloadMissingBtn.addEventListener("click", () => startDownload("missing"));
+  downloadAllBtn.addEventListener("click", () => startDownload("all"));
 
   seriesOverlay.addEventListener("modal-closed", () => {
     openToken += 1;
