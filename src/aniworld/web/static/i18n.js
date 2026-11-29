@@ -48,6 +48,7 @@
       "index.download_all": "Alle herunterladen",
       "index.download_missing": "Fehlende herunterladen",
       "index.nothing_missing": "Alle Episoden sind schon heruntergeladen.",
+      "index.seasons_failed": "{count} Staffeln konnten nicht geladen werden, bitte erneut versuchen.",
       "index.missing_skipped": "{count} fehlende Episoden gibt es nicht in dieser Sprache und wurden übersprungen.",
       "index.loading_episodes": "Episoden werden geladen...",
       "index.loading_series": "Titel wird geladen...",

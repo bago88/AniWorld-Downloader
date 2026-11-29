@@ -566,7 +566,8 @@
     const manga = isMangaFire(url);
     languageProviderRow.hidden = Boolean(fixed) || manga;
     mangaFireRow.hidden = !manga;
-    downloadMissingBtn.hidden = manga;
+    // Only these sites report which episodes are already on disk
+    downloadMissingBtn.hidden = !["aniworld", "sto"].includes(currentSite);
     if (!fixed && !manga) {
       rebuildLanguageOptions();
       fillProviderSelect(["megakino", "moflix"].includes(currentSite) ? [] : window.STATIC_PROVIDERS);
@@ -589,6 +590,7 @@
       el("seriesDesc").textContent = series.description || "";
 
       seasons = seasonData.seasons || [];
+      if (!fixed && !manga) restrictLanguages();
       // Wait for the first season's episodes so the list is populated on reveal
       const firstEpisodes = await buildAccordion(token);
       if (token !== openToken) return;
@@ -887,8 +889,8 @@
         episodeCache[index]
           .filter((episode) => !episode.downloaded)
           .forEach((episode) => {
-            const languages = episode.available_languages || [];
-            if (languages.length && !languages.includes(language)) skipped += 1;
+            const languages = episode.available_languages;
+            if (Array.isArray(languages) && !languages.includes(language)) skipped += 1;
             else urls.push(episode.url);
           });
       });
@@ -897,10 +899,30 @@
 
   // mode: "selected", "missing" or "all"
   async function startDownload(mode) {
+    downloadButtons.forEach((button) => (button.disabled = true));
+    try {
+      await queueEpisodes(mode);
+    } finally {
+      downloadButtons.forEach((button) => (button.disabled = false));
+    }
+  }
+
+  async function queueEpisodes(mode) {
     if (mode !== "selected") {
       episodeSpinner.classList.add("active");
       await loadAllSeasons();
       episodeSpinner.classList.remove("active");
+    }
+    // A season that failed to load would otherwise look complete
+    const failed = seasons.filter((_, index) => !episodeCache[index]).length;
+    if (mode === "missing" && failed) {
+      showToast(
+        t("index.seasons_failed", "{count} seasons could not be loaded, please try again.").replace(
+          "{count}",
+          failed
+        )
+      );
+      return;
     }
 
     const fixed = fixedStream(seriesUrl);
@@ -934,7 +956,6 @@
     if (manga) body.mangafire_format = el("mangaFireFormat").value;
     if (customPathSelect.value) body.custom_path_id = Number(customPathSelect.value);
 
-    downloadButtons.forEach((button) => (button.disabled = true));
     try {
       await apiSend("/api/download", "POST", body);
       showToast(t("index.queued", "Added to download queue"));
@@ -942,8 +963,6 @@
       if (window.refreshQueue) window.refreshQueue();
     } catch (error) {
       showToast(error.message);
-    } finally {
-      downloadButtons.forEach((button) => (button.disabled = false));
     }
   }
 
