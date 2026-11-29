@@ -1,9 +1,15 @@
+import json
 import os
 import platform
+import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
+import threading
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 PLATFORM = platform.system()
@@ -24,6 +30,13 @@ except ImportError:
 # -----------------------------
 # MPV
 # -----------------------------
+MPV_REPO = "shinchiro/mpv-winbuild-cmake"
+MPV_PATTERNS = {
+    "v3": r"mpv-x86_64-v3-\d{8}-git-[a-f0-9]+\.7z$",
+    "non_v3": r"mpv-x86_64-(?!v3-)\d{8}-git-[a-f0-9]+\.7z$",
+}
+
+
 def get_mpv_release_urls() -> dict[str, list[str]]:
     """
     Fetch all Windows MPV release URLs, separated into v3 and non-v3 builds.
@@ -34,17 +47,10 @@ def get_mpv_release_urls() -> dict[str, list[str]]:
             "non_v3": [...]   # all non-v3 release URLs
         }
     """
-    repo = "shinchiro/mpv-winbuild-cmake"
-
-    patterns = {
-        "v3": r"mpv-x86_64-v3-\d{8}-git-[a-f0-9]+\.7z$",
-        "non_v3": r"mpv-x86_64-(?!v3-)\d{8}-git-[a-f0-9]+\.7z$",
-    }
-
     urls: dict[str, list[str]] = {}
 
-    for key, pattern in patterns.items():
-        urls[key] = fetch_github_asset_urls(repo, pattern)
+    for key, pattern in MPV_PATTERNS.items():
+        urls[key] = fetch_github_asset_urls(MPV_REPO, pattern)
 
     return urls
 
@@ -56,9 +62,10 @@ def get_mpv_windows_url(v3: bool = False) -> str:
     Args:
         v3: whether to get the v3 build (default False → non-v3)
     """
-    all_urls = get_mpv_release_urls()
+    # Fetch only the requested build; each fetch costs two GitHub API calls.
     key = "v3" if v3 else "non_v3"
-    return all_urls.get(key, [None])[0]  # return first match or None
+    urls = fetch_github_asset_urls(MPV_REPO, MPV_PATTERNS[key])
+    return urls[0] if urls else None  # return first match or None
 
 
 # -----------------------------
@@ -243,17 +250,14 @@ class DependencyManager:
 
     def _resolve_download_url(self, name: str, dep_info: dict) -> str | None:
         url = dep_info.get("url")
+        resolver = {
+            "mpv": get_mpv_windows_url,
+            "syncplay": get_syncplay_windows_url,
+            "ffmpeg": get_ffmpeg_windows_url,
+        }.get(name)
 
-        if name == "mpv" and PLATFORM == "Windows" and not url:
-            url = get_mpv_windows_url()
-            dep_info["url"] = url
-
-        if name == "syncplay" and PLATFORM == "Windows" and not url:
-            url = get_syncplay_windows_url()
-            dep_info["url"] = url
-
-        if name == "ffmpeg" and PLATFORM == "Windows" and not url:
-            url = get_ffmpeg_windows_url()
+        if resolver and PLATFORM == "Windows" and not url:
+            url = resolver()
             dep_info["url"] = url
 
         return url
@@ -545,6 +549,206 @@ def ensure_patchright_chromium():
         _log.debug("patchright chromium is ready")
     except (subprocess.CalledProcessError, OSError) as e:
         _log.warning(f"patchright chromium install failed: {e}")
+
+
+_CHROMIUM_DEPS_LOCK = threading.Lock()
+
+
+class ChromiumDependencyError(RuntimeError):
+    """Chromium cannot load one of its Linux runtime libraries."""
+
+
+def _missing_chromium_library(executable: str) -> str | None:
+    try:
+        result = subprocess.run(
+            [executable, "--version"],
+            env={**os.environ, "LC_ALL": "C"},
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None  # Let the normal browser launch diagnose other failures.
+    if result.returncode == 0:
+        return None
+    missing = re.search(
+        r"error while loading shared libraries: ([^:\s]+):", result.stderr
+    )
+    return missing[1] if missing else None
+
+
+def _supports_chromium_dependency_install() -> bool:
+    if platform.machine() not in ("x86_64", "aarch64") or not shutil.which("apt-get"):
+        return False
+    try:
+        distro = platform.freedesktop_os_release()
+    except OSError:
+        return False
+    # Patchright provides native Chromium package lists for these Linux releases.
+    versions = {"debian": ("12", "13"), "ubuntu": ("22.04", "24.04", "26.04")}
+    return distro.get("VERSION_ID") in versions.get(distro.get("ID"), ())
+
+
+def ensure_chromium_system_dependencies(executable: str) -> None:
+    """Diagnose missing Linux libraries and repair them where apt is supported."""
+    if PLATFORM != "Linux":
+        return
+
+    with _CHROMIUM_DEPS_LOCK:
+        library = _missing_chromium_library(executable)
+        if library is None:
+            return
+
+        if not _supports_chromium_dependency_install():
+            raise ChromiumDependencyError(
+                f"Chromium cannot load {library}. "
+                "Install the missing library with your distribution's package manager."
+            )
+
+        hint = "Run 'python -m patchright install-deps chromium', then try again."
+        if auto_install_disabled() or (
+            os.geteuid() != 0 and not (sys.stdin and sys.stdin.isatty())
+        ):
+            raise ChromiumDependencyError(f"Chromium cannot load {library}. {hint}")
+
+        from patchright._impl._driver import compute_driver_executable, get_driver_env
+
+        get_logger(__name__).warning(
+            "Chromium cannot load %s. Installing its Linux system dependencies.",
+            library,
+        )
+        try:
+            driver, cli = compute_driver_executable()
+            subprocess.run(
+                [driver, cli, "install-deps", "chromium"],
+                check=True,
+                env=get_driver_env(),
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ChromiumDependencyError(
+                f"Chromium cannot load {library}. Dependency setup failed. {hint}"
+            ) from exc
+
+        library = _missing_chromium_library(executable)
+        if library is not None:
+            raise ChromiumDependencyError(
+                f"Chromium still cannot load {library}. {hint}"
+            )
+
+
+_UBLOCK_BUNDLED_DIR = Path(__file__).with_name("ublock-lite")
+
+
+def _ublock_installed(directory: Path) -> bool:
+    try:
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(manifest, dict) and manifest.get("manifest_version") == 3
+
+
+def install_ublock_lite() -> str | None:
+    """Prepare uBlock Origin Lite in the config directory once."""
+    _log = get_logger(__name__)
+    target = Path(ANIWORLD_CONFIG_DIR).expanduser().resolve() / "ublock-lite"
+    for installed in (_UBLOCK_BUNDLED_DIR, target):
+        if _ublock_installed(installed):
+            return str(installed)
+    if auto_install_disabled():
+        _log.debug("ANIWORLD_NO_AUTO_INSTALL=1 — skipping uBlock Origin Lite setup")
+        return None
+
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Serialize first-time setup across processes as well as browser threads.
+        with closing(
+            sqlite3.connect(target.parent / ".ublock-lite.lock", timeout=120)
+        ) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            if _ublock_installed(target):
+                return str(target)
+
+            urls = fetch_github_asset_urls(
+                "uBlockOrigin/uBOL-home", r"uBOLite_[\d.]+\.chromium\.zip$"
+            )
+            if not urls:
+                raise ValueError(
+                    "the latest uBlockOrigin/uBOL-home release has no Chromium ZIP "
+                    "(uBOLite_*.chromium.zip)"
+                )
+            url = urls[0]
+            with tempfile.TemporaryDirectory(
+                prefix="ublock-lite.", dir=target.parent
+            ) as temp:
+                staging = Path(temp)
+                archive = staging / "ublock-lite.zip"
+                print("[DOWNLOADING] uBlock Origin Lite", flush=True)
+                with GLOBAL_SESSION.get(url, stream=True, timeout=60) as response:
+                    response.raise_for_status()
+                    with archive.open("wb") as file:
+                        file.writelines(response.iter_content(chunk_size=8192))
+                print("[EXTRACTING] uBlock Origin Lite", flush=True)
+                extension = staging / "extension"
+                with zipfile.ZipFile(archive) as zf:
+                    zf.extractall(extension)
+                if not _ublock_installed(extension):
+                    raise ValueError(
+                        "the archive has no valid Chromium extension manifest"
+                    )
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.exists():
+                    shutil.rmtree(target)
+                extension.rename(target)
+        return str(target)
+    except Exception as e:
+        if _ublock_installed(target):
+            return str(target)
+        _log.warning(f"uBlock Origin Lite setup failed: {e}")
+        return None
+
+
+def ensure_ublock_lite() -> str | None:
+    """Use or prepare uBlock Origin Lite when ANIWORLD_UBLOCK=1."""
+    if os.getenv("ANIWORLD_UBLOCK", "0").strip() == "1":
+        return install_ublock_lite()
+    return None
+
+
+def launch_ublock_context(chromium, extension, **options):
+    """Return a temporary-profile context and its closer, or None on launch failure."""
+    from patchright.sync_api import Error
+
+    options.setdefault("timeout", 30_000)
+    args = [
+        *options.pop("args", ()),
+        f"--disable-extensions-except={extension}",
+        f"--load-extension={extension}",
+    ]
+    user_data_dir = None
+    try:
+        user_data_dir = tempfile.mkdtemp(prefix="aniworld-chromium-")
+        context = chromium.launch_persistent_context(
+            user_data_dir, args=args, **options
+        )
+    except Exception as exc:
+        if user_data_dir is not None:
+            shutil.rmtree(user_data_dir, ignore_errors=True)
+        if not isinstance(exc, (Error, OSError)):
+            raise
+        get_logger(__name__).warning(
+            "Starting Chromium without uBlock Origin Lite: %s", exc
+        )
+        return None
+
+    def close():
+        try:
+            context.close()
+        finally:
+            shutil.rmtree(user_data_dir, ignore_errors=True)
+
+    return context, close
 
 
 if __name__ == "__main__":

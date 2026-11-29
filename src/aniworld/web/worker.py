@@ -13,7 +13,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from ..logger import get_logger
 from ..providers import normalize_url, resolve_provider
-from . import db, paths
+from . import db, paths, webhook
 from .media import mangafire_format
 
 logger = get_logger(__name__)
@@ -72,14 +72,17 @@ def _claim_next():
 
 
 def _run():
+    finished = 0
     while True:
         item = None
+        status = None
         try:
             item = _claim_next()
             if not item:
+                finished = _after_item(None, finished)
                 time.sleep(IDLE_SECONDS)
                 continue
-            _process(item)
+            status = _process(item)
         except Exception:
             logger.exception("Queue worker error")
             if item:
@@ -88,6 +91,29 @@ def _run():
                 except Exception:
                     pass
             time.sleep(IDLE_SECONDS)
+        finished = _after_item(status, finished)
+
+
+def _after_item(status, finished):
+    """Call the webhook once the queue runs dry, if anything finished on the way.
+
+    `finished` counts the items that completed since the queue was last empty.
+    A queue that only held failed or cancelled items has nothing new on disk,
+    so it does not call the webhook. Returns the new count. Never raises, the
+    worker thread must survive anything that goes wrong here.
+    """
+    if status == "completed":
+        finished += 1
+    if not finished:
+        return 0
+    try:
+        if db.get_next_queued() or db.get_running():
+            return finished
+    except Exception:
+        logger.exception("Could not check whether the queue is empty")
+        return finished
+    webhook.queue_finished(finished)
+    return 0
 
 
 def _episode_request(entry):
@@ -185,12 +211,12 @@ def _download_entry(queue_id, progress, entry, item, selected_path):
 
 
 def _process(item):
+    """Download every episode of a queue item. Returns its final status."""
     queue_id = item["id"]
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     if _parallel_episodes() > 1 and len(entries) > 1:
-        _process_parallel(item, entries, selected_path)
-        return
+        return _process_parallel(item, entries, selected_path)
     errors = []
 
     for index, entry in enumerate(entries):
@@ -202,10 +228,11 @@ def _process(item):
         cancelled, forced = db.cancel_flags(queue_id)
         if cancelled:
             # a forced stop killed this episode part way, it does not count
-            _finish_cancelled(item, index if forced else index + 1, forced, errors)
-            return
+            return _finish_cancelled(
+                item, index if forced else index + 1, forced, errors
+            )
 
-    _finish(item, errors)
+    return _finish(item, errors)
 
 
 def _process_parallel(item, entries, selected_path):
@@ -242,9 +269,8 @@ def _process_parallel(item, entries, selected_path):
                 done += len(finished)
 
     if cancelled:
-        _finish_cancelled(item, done, forced, errors)
-    else:
-        _finish(item, errors)
+        return _finish_cancelled(item, done, forced, errors)
+    return _finish(item, errors)
 
 
 def _finish_cancelled(item, done, forced, errors):
@@ -258,9 +284,11 @@ def _finish_cancelled(item, done, forced, errors):
     # asking to stop after the last episode still leaves everything on disk
     total = len(json.loads(item["episodes"]))
     everything_done = not forced and done >= total and not errors
-    db.set_queue_status(queue_id, "completed" if everything_done else "cancelled")
+    status = "completed" if everything_done else "cancelled"
+    db.set_queue_status(queue_id, status)
     if everything_done and item.get("source") == "discord":
         _notify_discord(item)
+    return status
 
 
 def _finish(item, errors):
@@ -272,6 +300,7 @@ def _finish(item, errors):
 
     if status == "completed" and item.get("source") == "discord":
         _notify_discord(item)
+    return status
 
 
 def _notify_discord(item):

@@ -176,7 +176,8 @@ def _widgets(frame):
 # DDoS-Guard (used by VOE) titles its check page "DDoS-Guard" and has no widget.
 _CHALLENGE_PAGE_JS = """() => /just a moment|attention required|checking your browser|verifizierung|ddos-guard/i
     .test(document.title) || Boolean(document.querySelector(
-        '#challenge-running, #cf-challenge-running, #challenge-form, [data-ddg-origin]'))"""
+        '#challenge-running, #cf-challenge-running, #challenge-form, [data-ddg-origin], '
+        + 'script[src*="/.well-known/ddos-guard/"]'))"""
 
 
 def _is_captcha_page_dom(page) -> bool:
@@ -298,34 +299,50 @@ class _ChallengeSolver:
 
 
 class _BrowserHandle:
-    def __init__(self, browser, context):
-        self.browser = browser
+    def __init__(self, context, close):
         self.context = context
-
-    def close(self):
-        self.browser.close()
+        self.close = close
 
 
 def _launch_browser_context(runtime, offscreen=False):
     """Use a fresh headed Chromium context with the browser's native viewport."""
-    if not Path(runtime.chromium.executable_path).is_file():
+    from ..autodeps import (
+        ensure_chromium_system_dependencies,
+        ensure_ublock_lite,
+        launch_ublock_context,
+    )
+
+    executable = runtime.chromium.executable_path
+    if not Path(executable).is_file():
         raise RuntimeError(
             "Patchright's Chromium browser is missing. "
             "Run 'python -m patchright install chromium', then try again."
         )
+    ensure_chromium_system_dependencies(executable)
     visible = os.getenv("ANIWORLD_CAPTCHA_VISIBLE", "auto").strip().lower()
     if visible in ("0", "1"):
         offscreen = visible == "0"
     args = ["--disable-dev-shm-usage"]
     if offscreen:
         args.append("--window-position=-32000,-32000")
+    extension = ensure_ublock_lite()
+    if extension:
+        ublock = launch_ublock_context(
+            runtime.chromium,
+            extension,
+            headless=False,
+            args=args,
+            no_viewport=True,
+        )
+        if ublock is not None:
+            return _BrowserHandle(*ublock)
     browser = runtime.chromium.launch(headless=False, args=args)
     try:
         context = browser.new_context(no_viewport=True)
     except Exception:
         browser.close()
         raise
-    return _BrowserHandle(browser, context)
+    return _BrowserHandle(context, browser.close)
 
 
 def _sync_session_user_agent(page):
@@ -575,7 +592,7 @@ def _raise_if_force_cancelled():
         raise DownloadCancelled("Download cancelled")
 
 
-def _solve(url, prepare=None, timeout=300, optional_widgets=()):
+def _solve(url, prepare=None, timeout=300, optional_widgets=(), html=False):
     timeout = _captcha_timeout(timeout)
     with (
         _solving(url) as session,
@@ -602,14 +619,26 @@ def _solve(url, prepare=None, timeout=300, optional_widgets=()):
             _raise_if_force_cancelled()
             if session:
                 session.update(page)
-            result = _provider_result(context, url, submitted, existing_frames)
+            # HTML comes from the main page, so another tab or frame cannot
+            # signal that this document is ready.
+            result = None
+            if not html:
+                result = _provider_result(context, url, submitted, existing_frames)
             if not result and not prepare and not _is_captcha_page_dom(page):
                 result = page.url
             if result:
+                content = None
+                if html:
+                    try:
+                        content = page.content()
+                    except Error:
+                        # The page is still navigating; read it on the next pass.
+                        page.wait_for_timeout(500)
+                        continue
                 _export_session_cookies(context)
                 if session:
                     session.result_url = result
-                return result
+                return content if html else result
             try:
                 retry = False
                 if prepare and challenge_submitted:
@@ -658,6 +687,15 @@ def _solve(url, prepare=None, timeout=300, optional_widgets=()):
 def solve_captcha(url: str):
     """Solve checkbox challenges, with a visible browser or queue interaction."""
     return _solve(url)
+
+
+def solve_captcha_page(url: str):
+    """Solve a challenge like solve_captcha and return the page HTML the browser got.
+
+    For hosts like VOE's DDoS-Guard, whose clearance a plain HTTP client cannot
+    reuse even with the browser's cookies and User-Agent.
+    """
+    return _solve(url, html=True)
 
 
 def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=None):

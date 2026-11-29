@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from aniworld.autodeps import ChromiumDependencyError
 from aniworld.extractors.common import ProviderBlocked, ProviderUnavailable
 from aniworld.extractors.provider import voe
 from aniworld.models import AniworldEpisode
@@ -116,25 +117,18 @@ def voe_static(monkeypatch):
     solve = Mock()
     sleep = Mock()
     monkeypatch.setattr(voe, "_voe_get", fetch)
-    monkeypatch.setattr(voe, "solve_captcha", solve)
+    monkeypatch.setattr(voe, "solve_captcha_page", solve)
     monkeypatch.setattr(voe.time, "sleep", sleep)
     return SimpleNamespace(fetch=fetch, solve=solve, sleep=sleep)
 
 
-@pytest.mark.parametrize(
-    "solved,responses",
-    [(None, [BLOCKED]), ("https://voe.sx/e/start", [BLOCKED, BLOCKED])],
-    ids=["timed-out", "still-blocked"],
-)
-def test_unsolved_voe_challenge_opens_the_browser_only_once(
-    voe_static, solved, responses
-):
-    voe_static.fetch.side_effect = responses
-    voe_static.solve.return_value = solved
+def test_unsolved_voe_challenge_opens_the_browser_only_once(voe_static):
+    voe_static.fetch.side_effect = [BLOCKED]
+    voe_static.solve.return_value = None
     with pytest.raises(ProviderUnavailable, match="VOE"):
         voe.get_direct_link_from_voe("https://voe.sx/e/start")
     voe_static.solve.assert_called_once_with("https://voe.sx/e/start")
-    assert voe_static.fetch.call_count == len(responses)
+    assert voe_static.fetch.call_count == 1
     voe_static.sleep.assert_not_called()
 
 
@@ -153,8 +147,8 @@ def test_unsolved_challenge_on_the_voe_redirect_does_not_retry(voe_static):
 
 
 def test_solved_voe_challenge_still_resolves_the_video(voe_static):
-    voe_static.fetch.side_effect = [BLOCKED, VIDEO]
-    voe_static.solve.return_value = "https://voe.sx/e/start"
+    voe_static.fetch.side_effect = [BLOCKED]
+    voe_static.solve.return_value = VIDEO[0]
     assert (
         voe.get_direct_link_from_voe("https://voe.sx/e/start")
         == "https://cdn.example/video.m3u8"
@@ -265,6 +259,28 @@ def test_an_unsolved_voe_challenge_counts_as_blocked(voe_static):
     voe_static.solve.return_value = None
     with pytest.raises(ProviderBlocked):
         voe.get_direct_link_from_voe("https://voe.sx/e/start")
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_voe_keeps_the_chromium_dependency_error(monkeypatch, redirect):
+    source = "https://voe.example/e/start"
+    challenge = "https://mirror.example/e/episode" if redirect else source
+    responses = [("verification required", challenge, 403)]
+    if redirect:
+        responses.insert(0, (f"window.location='{challenge}'", source, 200))
+    fetch = Mock(side_effect=responses)
+    browser = Mock(
+        side_effect=ChromiumDependencyError("Chromium cannot load libnspr4.so")
+    )
+    monkeypatch.setattr(voe, "_voe_get", fetch)
+    monkeypatch.setattr(voe, "is_captcha_page", lambda html, status: status == 403)
+    monkeypatch.setattr(voe, "solve_captcha_page", browser)
+
+    with pytest.raises(ChromiumDependencyError, match=r"libnspr4\.so"):
+        voe.get_direct_link_from_voe(source)
+
+    browser.assert_called_once_with(challenge)
+    assert fetch.call_count == len(responses)
 
 
 def test_missing_chromium_error_survives_modal_solver(monkeypatch, tmp_path):

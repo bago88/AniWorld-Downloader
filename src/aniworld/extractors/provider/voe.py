@@ -1,5 +1,6 @@
 import base64
 import binascii
+import codecs
 import json
 import logging
 import re
@@ -13,13 +14,15 @@ from curl_cffi import requests
 logger = logging.getLogger(__name__)
 
 try:
+    from ...autodeps import ChromiumDependencyError
     from ...config import DEFAULT_USER_AGENT, GLOBAL_SESSION, PROVIDER_HEADERS_D
-    from ...playwright.captcha import is_captcha_page, solve_captcha
+    from ...playwright.captcha import is_captcha_page, solve_captcha_page
     from ..common import ProviderBlocked, ProviderUnavailable
 except ImportError:
+    from aniworld.autodeps import ChromiumDependencyError
     from aniworld.config import DEFAULT_USER_AGENT, GLOBAL_SESSION, PROVIDER_HEADERS_D
     from aniworld.extractors.common import ProviderBlocked, ProviderUnavailable
-    from aniworld.playwright.captcha import is_captcha_page, solve_captcha
+    from aniworld.playwright.captcha import is_captcha_page, solve_captcha_page
 
 # -----------------------------
 # Precompiled regex patterns
@@ -54,15 +57,7 @@ def _voe_get(url, headers, timeout):
 # -----------------------------
 def shift_letters(input_str):
     """Apply ROT13 cipher to alphabetic characters."""
-    result = []
-    for c in input_str:
-        code = ord(c)
-        if 65 <= code <= 90:  # Uppercase A-Z
-            code = (code - 65 + 13) % 26 + 65
-        elif 97 <= code <= 122:  # Lowercase a-z
-            code = (code - 97 + 13) % 26 + 97
-        result.append(chr(code))
-    return "".join(result)
+    return codecs.encode(input_str, "rot13")
 
 
 def replace_junk(input_str):
@@ -169,18 +164,16 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
         return result
 
     def fetch_past_challenge(url):
-        html, final, status = fetch(url)
+        html, _final, status = fetch(url)
         if not is_captcha_page(html, status):
-            return html, final, status
+            return html
+        # DDoS-Guard does not accept the browser's clearance for this client,
+        # even with its cookies and User-Agent, so use the page it loaded.
         # Retrying an IP block or an unattended challenge only reopens the browser.
-        if solve_captcha(url) is None:
+        html = solve_captcha_page(url)
+        if html is None:
             raise _VOEBlocked(f"VOE challenge was not solved: {url}")
-        html, final, status = fetch(url)
-        if status in (403, 503):
-            raise _VOEBlocked(
-                f"VOE still blocked after challenge (HTTP {status}): {url}"
-            )
-        return html, final, status
+        return html
 
     for attempt in range(max_retries):
         try:
@@ -192,8 +185,8 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
                 )
                 time.sleep(wait_time)
 
-            # Use the same static client before and after a CAPTCHA fallback.
-            html, _final, _status = fetch_past_challenge(embeded_voe_link)
+            # Start with the static client and use the browser page if challenged.
+            html = fetch_past_challenge(embeded_voe_link)
 
             # Try extracting source directly from the VOE embed page first
             source = extract_voe_source_from_html(html)
@@ -212,14 +205,14 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
             if redirect_match:
                 redirect_url = redirect_match.group(1).strip()
                 try:
-                    html2, _f2, _status2 = fetch_past_challenge(redirect_url)
+                    html2 = fetch_past_challenge(redirect_url)
                     source = extract_voe_source_from_html(html2)
                     if source:
                         return source
                     m3u8 = M3U8_URL_PATTERN.search(html2)
                     if m3u8:
                         return m3u8.group(0)
-                except _VOEUnavailable:
+                except (_VOEUnavailable, ChromiumDependencyError):
                     raise
                 except Exception as err:
                     logger.debug(f"VOE redirect fetch failed: {err}")
@@ -231,7 +224,7 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
 
             raise ValueError("No VOE video source found in page.")
 
-        except _VOEUnavailable:
+        except (_VOEUnavailable, ChromiumDependencyError):
             raise
         except (niquests.RequestException, Exception) as err:
             if attempt == max_retries - 1:
