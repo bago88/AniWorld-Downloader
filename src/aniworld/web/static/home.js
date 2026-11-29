@@ -881,20 +881,15 @@
   // Episodes without the downloaded checkmark, minus those the season list
   // says are not out in this language
   function missingEpisodes(language) {
-    let skipped = 0;
-    const urls = [];
-    Object.keys(episodeCache)
+    const missing = Object.keys(episodeCache)
       .sort((a, b) => a - b)
-      .forEach((index) => {
-        episodeCache[index]
-          .filter((episode) => !episode.downloaded)
-          .forEach((episode) => {
-            const languages = episode.available_languages;
-            if (Array.isArray(languages) && !languages.includes(language)) skipped += 1;
-            else urls.push(episode.url);
-          });
-      });
-    return { urls, skipped };
+      .flatMap((index) => episodeCache[index])
+      .filter((episode) => !episode.downloaded);
+    const outIn = (episode) =>
+      !Array.isArray(episode.available_languages) ||
+      episode.available_languages.includes(language);
+    const urls = missing.filter(outIn).map((episode) => episode.url);
+    return { urls, skipped: missing.length - urls.length };
   }
 
   // mode: "selected", "missing" or "all"

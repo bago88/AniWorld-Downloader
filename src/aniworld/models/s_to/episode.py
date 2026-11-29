@@ -198,10 +198,7 @@ class SerienstreamEpisode:
     def episode_number(self):
         """Number from the English title, falling back to the season's index."""
         if self.__episode_number is None:
-            number = episode_number_from_title(self.title_en)
-            self.__episode_number = (
-                number if number is not None else self.season_episode_number
-            )
+            self.__episode_number = self._number_from(self.title_en)
         return self.__episode_number
 
     @property
@@ -209,7 +206,10 @@ class SerienstreamEpisode:
         """episode_number from the season listing alone, never fetching this page."""
         if self.__episode_number is not None:
             return self.__episode_number
-        number = episode_number_from_title(self.__title_en)
+        return self._number_from(self.__title_en)
+
+    def _number_from(self, title):
+        number = episode_number_from_title(title)
         return number if number is not None else self.season_episode_number
 
     @property

@@ -31,6 +31,18 @@ def _season(number, episodes, url=None, languages=None):
 
 
 @pytest.fixture
+def serve(monkeypatch):
+    """Answer /api/seasons from these seasons as an AniWorld series."""
+
+    def use(seasons):
+        series = SimpleNamespace(seasons=seasons)
+        provider = SimpleNamespace(name="AniWorld", series_cls=lambda url: series)
+        monkeypatch.setattr(api_media, "resolve_provider", lambda url: provider)
+
+    return use
+
+
+@pytest.fixture
 def on_disk(monkeypatch):
     def use(*keys):
         monkeypatch.setattr(media, "downloaded_episodes", lambda series: set(keys))
@@ -98,19 +110,15 @@ def test_the_listed_number_never_fetches_the_episode_page(episode_cls, title, nu
     assert episode_cls(title).listed_episode_number == number
 
 
-def test_the_season_list_marks_complete_seasons(client, monkeypatch, on_disk):
-    done = _season(1, [_episode(1)])
-    missing = _season(2, [_episode(1), _episode(2)])
-    series = SimpleNamespace(seasons=[done, missing])
-    provider = SimpleNamespace(name="AniWorld", series_cls=lambda url: series)
-    monkeypatch.setattr(api_media, "resolve_provider", lambda url: provider)
+def test_the_season_list_marks_complete_seasons(client, serve, on_disk):
+    serve([_season(1, [_episode(1)]), _season(2, [_episode(1), _episode(2)])])
     on_disk((1, 1), (2, 1))
 
     seasons = client.get("/api/seasons", query_string={"url": SERIES}).get_json()
     assert [s["downloaded"] for s in seasons["seasons"]] == [True, False]
 
 
-def test_season_pages_load_side_by_side(client, monkeypatch, on_disk):
+def test_season_pages_load_side_by_side(client, serve, on_disk):
     # Each page waits for the other one, which only works when both load at once
     both_loading = threading.Barrier(2, timeout=5)
 
@@ -120,33 +128,26 @@ def test_season_pages_load_side_by_side(client, monkeypatch, on_disk):
             both_loading.wait()
             return [_episode(1)]
 
-    seasons = [
-        Season(url=f"{SERIES}/staffel-{n}", season_number=n, episode_count=1)
-        for n in (1, 2)
-    ]
-    provider = SimpleNamespace(
-        name="AniWorld", series_cls=lambda url: SimpleNamespace(seasons=seasons)
+    serve(
+        [
+            Season(url=f"{SERIES}/staffel-{n}", season_number=n, episode_count=1)
+            for n in (1, 2)
+        ]
     )
-    monkeypatch.setattr(api_media, "resolve_provider", lambda url: provider)
     on_disk()
 
     response = client.get("/api/seasons", query_string={"url": SERIES})
     assert response.status_code == 200
 
 
-def test_each_season_lists_the_languages_its_episodes_have(
-    client, monkeypatch, on_disk
-):
+def test_each_season_lists_the_languages_its_episodes_have(client, serve, on_disk):
     dub = _season(1, [_episode(1)], languages={"e1": ["German Dub"]})
     sub = _season(
         2,
         [_episode(1), _episode(2)],
         languages={"e1": ["German Sub"], "e2": ["German Sub", "English Sub"]},
     )
-    provider = SimpleNamespace(
-        name="AniWorld", series_cls=lambda url: SimpleNamespace(seasons=[dub, sub])
-    )
-    monkeypatch.setattr(api_media, "resolve_provider", lambda url: provider)
+    serve([dub, sub])
     on_disk()
 
     seasons = client.get("/api/seasons", query_string={"url": SERIES}).get_json()

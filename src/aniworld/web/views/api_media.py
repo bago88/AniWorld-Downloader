@@ -273,8 +273,9 @@ def seasons():
             and output.strip().lower() in ("cbz", "epub")
             else found.seasons
         )
+        season_pages = provider.name in SEASON_PAGE_SITES
         complete = set()
-        if provider.name in SEASON_PAGE_SITES:
+        if season_pages:
             _load_season_pages(listed)
             complete = media.complete_seasons(found, listed)
         return jsonify(
@@ -288,9 +289,7 @@ def seasons():
                         "chapter_type": getattr(season, "chapter_type", ""),
                         "is_volume": getattr(season, "is_volume", False),
                         "downloaded": season.url in complete,
-                        "languages": _season_languages(season)
-                        if provider.name in SEASON_PAGE_SITES
-                        else [],
+                        "languages": _season_languages(season) if season_pages else [],
                     }
                     for season in listed
                 ]
@@ -306,10 +305,8 @@ def seasons():
 
 def _season_languages(season):
     """Every language any episode of the season has, from the page's flags."""
-    found = set()
-    for languages in (getattr(season, "episode_languages", None) or {}).values():
-        found.update(languages)
-    return sorted(found)
+    flags = getattr(season, "episode_languages", None) or {}
+    return sorted(set().union(*flags.values()))
 
 
 def _load_season_pages(seasons):
@@ -432,7 +429,7 @@ def _season_episodes(provider, url, series_url):
     episode_languages = {}
     fallback_languages = None
     fallback_languages_resolved = False
-    if provider.name in ("SerienStream", "AniWorld"):
+    if provider.name in SEASON_PAGE_SITES:
         episode_languages = dict(getattr(season, "episode_languages", {}) or {})
     if season_languages is None and provider.name in SEASON_LEVEL_LANGUAGE_SITES:
         try:
