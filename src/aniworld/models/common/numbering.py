@@ -81,9 +81,19 @@ def episode_file_matches_source(path, url):
 
 
 def downloaded_episode_owners(
-    episodes, downloaded, *, strict=True, ambiguous_urls=None
+    episodes,
+    downloaded,
+    *,
+    strict=True,
+    ambiguous_urls=None,
+    trust_unique_numbers=False,
 ):
-    """Match source tags first, optionally collecting ambiguous URLs without guessing."""
+    """Match source tags first, optionally collecting ambiguous URLs without guessing.
+
+    Reading a tag runs ffprobe on the file. ``trust_unique_numbers`` skips that
+    for files whose number names exactly one episode, which keeps display-only
+    callers fast on long seasons.
+    """
     episodes = list(episodes)
     use_sources = any(hasattr(episode, "season_episode_number") for episode in episodes)
     identities = {_episode_identity(episode.url): episode.url for episode in episodes}
@@ -108,11 +118,10 @@ def downloaded_episode_owners(
         urls = candidates.get(key, set())
         files = downloaded[key] if isinstance(downloaded, Mapping) else (key,)
         for file in files:
-            source = (
-                episode_url_from_file(file)
-                if use_sources and isinstance(file, Path)
-                else None
-            )
+            probe = use_sources and isinstance(file, Path)
+            if trust_unique_numbers and len(urls) == 1:
+                probe = False
+            source = episode_url_from_file(file) if probe else None
             if source:
                 url = identities.get(_episode_identity(source))
                 if url is not None:
