@@ -521,31 +521,18 @@
     }
   }
 
-  // Languages the checked episodes have, read from their season lists
-  function checkedEpisodeLanguages() {
-    if (currentSite === "mangafire") return [];
-    const checked = new Set(collectEpisodes(false));
-    const languages = new Set();
-    Object.values(episodeCache).forEach((episodes) => {
-      episodes
-        .filter((episode) => checked.has(episode.url))
-        .forEach((episode) => (episode.available_languages || []).forEach((l) => languages.add(l)));
-    });
-    return [...languages];
-  }
-
-  // Hide language options the title does not actually offer: those of the
-  // checked episodes, or else of the first episode. Can be switched off in
-  // the settings.
+  // Hide language options the title does not actually offer: every language
+  // any season lists, plus the first episode's. Can be switched off in the
+  // settings.
   function restrictLanguages() {
     if (window.SHOW_ALL_LANGUAGES) return;
-    const checked = checkedEpisodeLanguages();
-    const offered = checked.length ? checked : Object.keys(availableProviders || {});
-    if (!offered.length) return;
+    const offered = new Set(Object.keys(availableProviders || {}));
+    seasons.forEach((season) => (season.languages || []).forEach((l) => offered.add(l)));
+    if (!offered.size) return;
 
     const previous = languageSelect.value;
     Array.from(languageSelect.options).forEach((option) => {
-      option.hidden = !offered.includes(option.value);
+      option.hidden = !offered.has(option.value);
     });
 
     const visible = Array.from(languageSelect.options).filter((option) => !option.hidden);
@@ -834,8 +821,6 @@
         });
     }
     syncSelectAll();
-    restrictLanguages();
-    updateProviderSelect();
   });
 
   function syncSelectAll() {
@@ -848,8 +833,6 @@
     accordion.querySelectorAll("input[type=checkbox]").forEach((box) => {
       box.checked = selectAll.checked;
     });
-    restrictLanguages();
-    updateProviderSelect();
   });
 
   async function loadAllSeasons() {

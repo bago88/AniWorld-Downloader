@@ -19,13 +19,14 @@ def _episode(index, english=None):
     )
 
 
-def _season(number, episodes, url=None):
+def _season(number, episodes, url=None, languages=None):
     return SimpleNamespace(
         url=url or f"{SERIES}/staffel-{number}",
         season_number=number,
         episodes=episodes,
         episode_count=len(episodes),
         are_movies=False,
+        episode_languages=languages or {},
     )
 
 
@@ -131,3 +132,25 @@ def test_season_pages_load_side_by_side(client, monkeypatch, on_disk):
 
     response = client.get("/api/seasons", query_string={"url": SERIES})
     assert response.status_code == 200
+
+
+def test_each_season_lists_the_languages_its_episodes_have(
+    client, monkeypatch, on_disk
+):
+    dub = _season(1, [_episode(1)], languages={"e1": ["German Dub"]})
+    sub = _season(
+        2,
+        [_episode(1), _episode(2)],
+        languages={"e1": ["German Sub"], "e2": ["German Sub", "English Sub"]},
+    )
+    provider = SimpleNamespace(
+        name="AniWorld", series_cls=lambda url: SimpleNamespace(seasons=[dub, sub])
+    )
+    monkeypatch.setattr(api_media, "resolve_provider", lambda url: provider)
+    on_disk()
+
+    seasons = client.get("/api/seasons", query_string={"url": SERIES}).get_json()
+    assert [s["languages"] for s in seasons["seasons"]] == [
+        ["German Dub"],
+        ["English Sub", "German Sub"],
+    ]

@@ -288,6 +288,9 @@ def seasons():
                         "chapter_type": getattr(season, "chapter_type", ""),
                         "is_volume": getattr(season, "is_volume", False),
                         "downloaded": season.url in complete,
+                        "languages": _season_languages(season)
+                        if provider.name in SEASON_PAGE_SITES
+                        else [],
                     }
                     for season in listed
                 ]
@@ -299,6 +302,14 @@ def seasons():
             return jsonify({"seasons": []})
         logger.exception("Seasons fetch failed")
         return jsonify({"error": str(exc)}), 500
+
+
+def _season_languages(season):
+    """Every language any episode of the season has, from the page's flags."""
+    found = set()
+    for languages in (getattr(season, "episode_languages", None) or {}).values():
+        found.update(languages)
+    return sorted(found)
 
 
 def _load_season_pages(seasons):
