@@ -4,6 +4,7 @@ import ipaddress
 import re
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 from curl_cffi.requests.exceptions import HTTPError as CurlHTTPError
@@ -56,6 +57,10 @@ SINGLE_PAGE_SITES = ("MegaKino", "FilmPalast", "Filmo")
 # These resolve their stream per episode, so the language is read once at the
 # season level instead of probing every episode.
 SEASON_LEVEL_LANGUAGE_SITES = ("Kinox", "BurningSeries")
+# Sites whose season pages list every episode, so a season overview can read
+# them all at once and tell which seasons are already on disk.
+SEASON_PAGE_SITES = ("AniWorld", "SerienStream")
+SEASON_PAGE_READERS = 6
 
 # Sites whose season endpoint has no per-episode language information. Keeping
 # the known languages here avoids probing every episode just to build the list.
@@ -268,6 +273,11 @@ def seasons():
             and output.strip().lower() in ("cbz", "epub")
             else found.seasons
         )
+        season_pages = provider.name in SEASON_PAGE_SITES
+        complete = set()
+        if season_pages:
+            _load_season_pages(listed)
+            complete = media.complete_seasons(found, listed)
         return jsonify(
             {
                 "seasons": [
@@ -278,6 +288,8 @@ def seasons():
                         "are_movies": getattr(season, "are_movies", False),
                         "chapter_type": getattr(season, "chapter_type", ""),
                         "is_volume": getattr(season, "is_volume", False),
+                        "downloaded": season.url in complete,
+                        "languages": _season_languages(season) if season_pages else [],
                     }
                     for season in listed
                 ]
@@ -289,6 +301,20 @@ def seasons():
             return jsonify({"seasons": []})
         logger.exception("Seasons fetch failed")
         return jsonify({"error": str(exc)}), 500
+
+
+def _season_languages(season):
+    """Every language any episode of the season has, from the page's flags."""
+    flags = getattr(season, "episode_languages", None) or {}
+    return sorted(set().union(*flags.values()))
+
+
+def _load_season_pages(seasons):
+    """Fetch the season pages side by side instead of one after another."""
+    if len(seasons) < 2:
+        return
+    with ThreadPoolExecutor(SEASON_PAGE_READERS) as pool:
+        list(pool.map(lambda season: season.episodes, seasons))
 
 
 def _single_page_seasons(provider, url):
@@ -403,7 +429,7 @@ def _season_episodes(provider, url, series_url):
     episode_languages = {}
     fallback_languages = None
     fallback_languages_resolved = False
-    if provider.name in ("SerienStream", "AniWorld"):
+    if provider.name in SEASON_PAGE_SITES:
         episode_languages = dict(getattr(season, "episode_languages", {}) or {})
     if season_languages is None and provider.name in SEASON_LEVEL_LANGUAGE_SITES:
         try:

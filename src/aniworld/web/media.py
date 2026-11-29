@@ -308,6 +308,32 @@ def downloaded_episodes(series):
     return set().union(*_downloaded_episode_copies(series))
 
 
+def complete_seasons(series, seasons):
+    """URLs of the seasons with a file for every episode, judged by file names.
+
+    No file is opened, so a season header can show it before its episodes load.
+    An episode counts under its season index or its English-title number.
+    """
+    have = downloaded_episodes(series)
+    complete = set()
+    for season in seasons:
+        wanted = [
+            {
+                (season.season_number, number)
+                for number in (
+                    episode.season_episode_number,
+                    episode.listed_episode_number,
+                )
+            }
+            for episode in season.episodes
+        ]
+        found = [keys & have for keys in wanted]
+        # One file must not count for two episodes whose numbers overlap
+        if found and all(found) and len(set().union(*found)) >= len(found):
+            complete.add(season.url)
+    return complete
+
+
 def downloaded_episode_urls(series, episodes):
     """Resolve old/new file numbers per copy before merging downloaded badges."""
     from ..models.common.numbering import downloaded_episode_owners
