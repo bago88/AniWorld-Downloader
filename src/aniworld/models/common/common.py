@@ -1672,7 +1672,7 @@ def download(self):
 
                 if _force_cancel_requested():
                     _remove_episode_dirs(self)
-                    raise
+                    raise DownloadCancelled("Download cancelled") from e
 
                 provider_errors[provider_name] = e
                 logger.warning(

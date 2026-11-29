@@ -386,7 +386,7 @@ def test_a_queued_sync_remembers_the_folder_it_found(monkeypatch, downloads):
     folder = downloads / "german-dub" / "Naruto (2002-2005) [imdbid-tt0409591]"
     folder.mkdir(parents=True)
     monkeypatch.setattr(
-        autosync, "_missing_episodes", lambda series, have: ["https://x/ep5"]
+        autosync, "_missing_episodes", lambda series, have, **kwargs: ["https://x/ep5"]
     )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
