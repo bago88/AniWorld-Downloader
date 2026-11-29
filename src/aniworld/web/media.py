@@ -314,12 +314,9 @@ def downloaded_episode_urls(series, episodes):
 
     found = set()
     for downloaded in _downloaded_episode_copies(series):
-        # Probing every file of a long season takes seconds on a NAS, and a
-        # badge does not decide what gets downloaded.
-        owners = downloaded_episode_owners(
-            episodes, downloaded, strict=False, trust_unique_numbers=True
+        found.update(
+            downloaded_episode_owners(episodes, downloaded, strict=False).values()
         )
-        found.update(owners.values())
     return found
 
 
