@@ -119,3 +119,68 @@ def test_the_folder_listing_cache_stays_small(episode, tmp_path, monkeypatch):
         root.mkdir()
         naming._existing_series_folder(root, "{title} ({year})", {"title": "X"})
     assert len(naming._folder_cache) <= naming._FOLDER_CACHE_LIMIT
+
+
+@pytest.fixture
+def update_years(monkeypatch):
+    monkeypatch.setenv("ANIWORLD_UPDATE_FOLDER_YEARS", "1")
+
+
+def _download_start(episode):
+    with naming.series_folder_for_download(episode):
+        return episode._episode_path.parent.parent
+
+
+def test_a_download_renames_the_folder_to_the_current_range(
+    episode, tmp_path, update_years
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    (old / "Season 01").mkdir()
+    (old / "Season 01" / "Example S01E001.mkv").write_bytes(b"video")
+    item = episode()
+    assert item._episode_path.parent.parent == old  # remembered before the rename
+
+    assert _download_start(item) == tmp_path / RENDERED
+    assert not old.exists()
+    assert (tmp_path / RENDERED / "Season 01" / "Example S01E001.mkv").exists()
+
+
+def test_working_out_a_path_never_renames(episode, tmp_path, update_years):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    assert _series_folder_of(episode()) == old
+    assert old.exists()
+
+
+def test_a_folder_another_download_writes_to_is_left_alone(
+    episode, tmp_path, update_years, monkeypatch
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    monkeypatch.setitem(naming._folders_in_use, str(old), 1)
+    assert _download_start(episode()) == old
+
+
+@pytest.mark.parametrize(
+    "name", ["Example S01E012.temp_full.mkv", "Example S01E012.new.mkv"]
+)
+def test_a_folder_with_an_unfinished_download_is_left_alone(
+    episode, tmp_path, update_years, name
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    (old / name).write_bytes(b"half")
+    assert _download_start(episode()) == old
+
+
+def test_a_shorter_range_never_replaces_a_longer_one(episode, tmp_path, update_years):
+    longer = _folder(tmp_path, "Example (2025-2026) [imdbid-tt100]")
+    assert _download_start(episode(year="2025-2025")) == longer
+
+
+def test_without_the_opt_in_a_download_keeps_the_old_name(episode, tmp_path):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    assert _download_start(episode()) == old
+
+
+def test_sites_without_a_series_folder_still_download(update_years):
+    with naming.series_folder_for_download(SimpleNamespace()):
+        pass
+    assert not naming._folders_in_use

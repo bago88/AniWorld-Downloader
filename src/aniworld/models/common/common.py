@@ -1303,6 +1303,13 @@ def _download_full_stream(
 
 def download(self):
     """Download required audio/video streams for an episode (AniWorld + serienstream.to) with retry logic."""
+    from .naming import series_folder_for_download
+
+    with series_folder_for_download(self):
+        return _download(self)
+
+
+def _download(self):
     if platform.system() == "Windows":
         manager = DependencyManager()
         manager.fetch_binary("ffmpeg")

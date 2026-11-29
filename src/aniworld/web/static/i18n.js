@@ -293,6 +293,9 @@
       "settings.movie_folder": "Filme in eigenen Ordner legen",
       "settings.movie_folder_hint":
         'Ist die Option aus, landet ein Film direkt im Downloadpfad statt in einem "Titel (Jahr)"-Ordner.',
+      "settings.update_folder_years": "Jahreszahlen im Serienordner aktuell halten",
+      "settings.update_folder_years_hint":
+        'Neue Folgen landen immer im Ordner, den eine Serie schon hat. Ist die Option an, wird ein Ordner wie "Serie (2025-2025)" vor dem Speichern einer neuen Folge in "Serie (2025-2026)" umbenannt. Medienserver, die gesehene Folgen am Dateipfad festmachen, können diesen Status für die umbenannte Serie verlieren.',
       "settings.appearance": "Aussehen",
       "settings.custom_css_hint":
         "Eigenes CSS für alle Nutzer dieser Instanz. Schreib eigene Regeln oder hol dir ein Theme mit einer einzigen Import-Zeile. Die Anmeldeseite wird nie mitgestaltet.",
