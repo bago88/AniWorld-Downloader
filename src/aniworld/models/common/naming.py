@@ -36,11 +36,35 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     parts = folders.split("/") if "/" in template else []
     base = Path(episode.selected_path)
     if parts:
-        base /= parts[0].format(**values)
+        base = _series_folder(base, parts[0], values)
     folder = base / parts[1].format(**values) if len(parts) > 1 else base
     if "." in filename:
         filename = filename.rsplit(".", 1)[0]
     return base, folder / f"{filename.format(**values)}.{episode._file_extension}"
+
+
+def _series_folder(root, part, values):
+    """The rendered series folder, or the one this series already has on disk.
+
+    The year span in the default template grows while a series airs, so a new
+    episode would otherwise start a second folder next to the first one. Only a
+    single folder with the same title and IMDb tag is reused.
+    """
+    rendered = root / part.format(**values)
+    imdb = values["imdbid"]
+    if not imdb or "{imdbid}" not in part or rendered.is_dir():
+        return rendered
+    tag = f"[imdbid-{imdb}]"
+    title = str(values["title"] or "")
+    try:
+        matches = [
+            entry
+            for entry in root.iterdir()
+            if entry.is_dir() and tag in entry.name and entry.name.startswith(title)
+        ]
+    except OSError:
+        return rendered
+    return matches[0] if len(matches) == 1 else rendered
 
 
 def legacy_numbered_episode_paths(episode):
