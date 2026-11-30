@@ -43,3 +43,5 @@ def test_hls_inputs_do_not_reconnect_as_a_stream(
     episode.download()
     assert options[0]["reconnect"] == 1
     assert ("reconnect_streamed" in options[0]) is streamed
+    hls_options = {"seg_max_retry": 3, "rw_timeout": 20_000_000}
+    assert (hls_options.items() <= options[0].items()) is not streamed

@@ -55,6 +55,18 @@ FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*]')
 # Providers that already exhaust their own mirrors in one extractor call.
 SINGLE_ATTEMPT_PROVIDERS = frozenset({"MoflixClick"})
 
+# The HLS demuxer passes rw_timeout (not reconnect*) on to segment requests
+# and by default skips a segment after its first failed request. The timeout
+# (in microseconds) fails a hanging read well before the 60 s stall kill.
+HLS_INPUT_OPTIONS = {"seg_max_retry": 3, "rw_timeout": 20_000_000}
+
+RETRY_BACKOFF_SECONDS = 5
+MIN_MISSING_SECONDS = 5.0
+MAX_MISSING_RATIO = 0.02
+_RE_SEGMENT_SKIPPED = re.compile(
+    r"failed too many times, skipping|segments ahead, expired from playlists"
+)
+
 
 def clean_title(title: str) -> str:
     """Clean a string to make it safe for use as a filename."""
@@ -543,6 +555,42 @@ class DownloadCancelled(Exception):
     """Raised when we killed the download ourselves, not when it failed."""
 
 
+class IncompleteStreamError(RuntimeError):
+    """ffmpeg exited cleanly but skipped segments or stopped early."""
+
+
+def _format_clock(seconds):
+    minutes, secs = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _incomplete_stream_reason(skipped_segments, expected_seconds, written_seconds):
+    """Why a cleanly finished download is still unusable, or None if it is fine."""
+    if skipped_segments:
+        noun = "segment" if skipped_segments == 1 else "segments"
+        return f"stream incomplete: {skipped_segments} {noun} skipped"
+    if expected_seconds <= 0 or written_seconds is None:
+        return None
+    tolerance = max(MIN_MISSING_SECONDS, expected_seconds * MAX_MISSING_RATIO)
+    if expected_seconds - written_seconds > tolerance:
+        return (
+            f"stream incomplete: output {_format_clock(written_seconds)} "
+            f"of {_format_clock(expected_seconds)}"
+        )
+    return None
+
+
+def _wait_before_retry(seconds):
+    """Pause between attempts; returns False when the user force-cancels."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if _force_cancel_requested():
+            return False
+        time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+    return True
+
+
 def _download_queue_id():
     from ...playwright.captcha import _local
 
@@ -564,12 +612,17 @@ def _force_cancel_requested(queue_id=None):
         return False
 
 
-def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
+def _run_ffmpeg_with_progress(
+    node, overwrite_output=True, label="", verify_complete=False
+):
     """Run an ffmpeg node and stream its progress output cleanly.
 
     Includes stall detection: if FFmpeg stops making progress (same frame/time
     values) for STALL_TIMEOUT seconds the process is killed so the caller's
     retry logic can kick in.
+
+    With `verify_complete`, a clean exit still fails when ffmpeg skipped
+    segments or wrote clearly less than the input's duration.
     """
 
     STALL_TIMEOUT = (
@@ -633,6 +686,8 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
     last_size_ts = None
     last_change = time.monotonic()
     total_duration = 0.0
+    written_seconds = None
+    skipped_segments = 0
     cancelled = False
 
     _reset_ffmpeg_progress(active=True)
@@ -672,6 +727,8 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
                 if m:
                     cur_time = m.group(1)
                     cur_time_str = m.group(1)
+                    if cur_time_str[:1].isdigit():
+                        written_seconds = _parse_ffmpeg_time(cur_time_str)
                 m = _RE_SPEED.search(line_str)
                 if m:
                     cur_speed_str = m.group(1)
@@ -739,6 +796,8 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
                     dm = _RE_DURATION.search(line_str)
                     if dm:
                         total_duration = _parse_ffmpeg_time(dm.group(1))
+                if _RE_SEGMENT_SKIPPED.search(line_str):
+                    skipped_segments += 1
 
                 logger.debug(f"[FFmpeg] {line_str}")
                 stderr_lines.append(line_str)
@@ -777,6 +836,13 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
         )
         logger.warning(f"[FFmpeg] Process failed (rc={process.returncode}):\n{detail}")
         raise RuntimeError(f"ffmpeg error (rc={process.returncode}): {detail}")
+    if verify_complete:
+        reason = _incomplete_stream_reason(
+            skipped_segments, total_duration, written_seconds
+        )
+        if reason:
+            logger.warning(f"[FFmpeg] {reason}")
+            raise IncompleteStreamError(reason)
 
 
 def movie_folder_enabled():
@@ -975,6 +1041,7 @@ def _download_hls_stream(
                     "reconnect": 1,
                     "reconnect_delay_max": 30,
                     "allowed_extensions": "ALL",
+                    **HLS_INPUT_OPTIONS,
                     "headers": "".join(
                         f"{key}: {value}\r\n" for key, value in headers.items()
                     ),
@@ -1298,6 +1365,7 @@ def _download_full_stream(
             **stream_metadata,
         ),
         label=ep_label,
+        verify_complete=True,
     )
 
 
@@ -1387,6 +1455,7 @@ def download(self):
                     # With a chunked playlist response this makes FFmpeg
                     # reload the playlist endlessly instead of reading segments.
                     del input_kwargs["reconnect_streamed"]
+                    input_kwargs.update(HLS_INPUT_OPTIONS)
 
                 os.makedirs(self._folder_path, exist_ok=True)
 
@@ -1521,6 +1590,7 @@ def download(self):
                                 **{"metadata:s:a:0": f"language={audio_code}"},
                             ),
                             label=ep_label,
+                            verify_complete=True,
                         )
 
                 if need_video:
@@ -1538,6 +1608,7 @@ def download(self):
                             ),
                         ),
                         label=ep_label,
+                        verify_complete=True,
                     )
 
                 logger.debug("[MUXING] combining streams")
@@ -1592,6 +1663,9 @@ def download(self):
                 )
                 if attempt < provider_retries:
                     logger.debug(f"Retrying download with provider {provider_name}...")
+                    if not _wait_before_retry(RETRY_BACKOFF_SECONDS * attempt):
+                        _remove_episode_dirs(self)
+                        raise DownloadCancelled("Download cancelled") from e
                     continue
 
                 next_provider = None
