@@ -1082,3 +1082,87 @@ def test_the_notice_disappears_once_separation_is_on(client, monkeypatch):
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
     body = client.get("/autosync").get_data(as_text=True)
     assert "autosync.mixed_languages" not in body
+
+
+# ---------------------------------------------------------------------------
+# Episodes not out in this copy's language yet
+#
+# Queued anyway they fail at download time and come back on every run.
+# ---------------------------------------------------------------------------
+def _aniworld_row(number, *flags):
+    url = f"/anime/stream/naruto/staffel-1/episode-{number}"
+    images = "".join(
+        f'<img class="flag" src="/public/img/{flag}.svg">' for flag in flags
+    )
+    return f"""
+        <tr itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
+          <td><meta itemprop="episodeNumber" content="{number}">
+            <a itemprop="url" href="{url}">Folge {number}</a></td>
+          <td><a href="{url}"><strong>Folge</strong> - <span>Episode {number}</span></a></td>
+          <td class="editFunctions"><a href="{url}">{images}</a></td>
+        </tr>"""
+
+
+def _aniworld_series(*rows):
+    from aniworld.models import AniworldSeason
+
+    season = AniworldSeason("https://aniworld.to/anime/stream/naruto/staffel-1")
+    season._AniworldSeason__html = "".join(rows)
+    return SimpleNamespace(seasons=[season])
+
+
+def test_episodes_not_out_in_the_language_are_not_queued():
+    series = _aniworld_series(
+        _aniworld_row(1, "german", "japanese-german"),
+        _aniworld_row(2, "german", "japanese-german"),
+        _aniworld_row(3, "japanese-german"),
+        _aniworld_row(4, "japanese-german"),
+    )
+    missing = autosync._missing_episodes(series, {(1, 1)}, language="German Dub")
+    assert missing == [f"{EP}2"]
+
+
+def test_an_episode_without_flags_is_still_queued():
+    """No flags means the page did not say, which is not the same as no dub."""
+    series = _aniworld_series(_aniworld_row(1), _aniworld_row(2, "japanese-german"))
+    missing = autosync._missing_episodes(series, set(), language="German Dub")
+    assert missing == [f"{EP}1"]
+
+
+def test_without_a_language_every_missing_episode_is_queued():
+    series = _aniworld_series(_aniworld_row(1, "german"), _aniworld_row(2))
+    assert autosync._missing_episodes(series, set()) == [f"{EP}1", f"{EP}2"]
+
+
+def test_serienstream_rows_are_matched_by_episode_number():
+    from aniworld.models import SerienstreamSeason
+
+    def row(number, flag):
+        return (
+            f'<tr class="episode-row" '
+            f"onclick=\"window.location='/serie/naruto/staffel-1/episode-{number}'\">"
+            f'<td><strong class="episode-title-ger">Folge</strong>'
+            f'<span class="episode-title-eng">Episode {number}</span>'
+            f'<svg class="svg-flag-{flag}"></svg></td></tr>'
+        )
+
+    season = SerienstreamSeason("https://serienstream.to/serie/naruto/staffel-1")
+    season._SerienstreamSeason__html = row(1, "german") + row(2, "english")
+    missing = autosync._missing_episodes(
+        SimpleNamespace(seasons=[season]), set(), language="German Dub"
+    )
+    assert [url.rsplit("/", 1)[1] for url in missing] == ["episode-1"]
+
+
+def test_the_copy_language_is_passed_on_in_full_mode(monkeypatch, german_folder):
+    seen = {}
+
+    def missing(series, have, **kwargs):
+        seen.update(kwargs)
+        return []
+
+    monkeypatch.setattr(autosync, "_missing_episodes", missing)
+    autosync._handle(
+        candidate(german_folder, {"German Dub"}, lang_folder="german-dub"), "VOE"
+    )
+    assert seen["language"] == "German Dub"

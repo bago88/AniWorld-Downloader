@@ -307,8 +307,24 @@ def episodes_in_folder(folder):
     return set(episode_files_in_folder(folder))
 
 
-def _missing_episodes(series, have, *, ambiguous_urls=None):
-    """Episode URLs of a series that are not in this copy yet."""
+def _listed_languages(season, episode):
+    """Languages the season page shows for an episode, empty when it shows none.
+
+    AniWorld keys its rows by episode URL, SerienStream by episode number.
+    """
+    rows = getattr(season, "episode_languages", None) or {}
+    if episode.url in rows:
+        return rows[episode.url]
+    number = getattr(episode, "season_episode_number", None)
+    return rows.get(episode.episode_number if number is None else number, ())
+
+
+def _missing_episodes(series, have, *, language=None, ambiguous_urls=None):
+    """Episode URLs of a series that are not in this copy yet.
+
+    With a language, episodes the season page lists only in other languages
+    are left out: queued anyway they would fail, and be queued again next run.
+    """
     seasons = series.seasons
     if not seasons:
         # A real series always has at least one; an empty list means the page
@@ -325,6 +341,9 @@ def _missing_episodes(series, have, *, ambiguous_urls=None):
         )
         for episode in episodes:
             if episode.url in downloaded_urls:
+                continue
+            listed = _listed_languages(season, episode)
+            if language and listed and language not in listed:
                 continue
             if episode.url not in ambiguous:
                 missing.append(episode.url)
@@ -414,7 +433,9 @@ def _handle(candidate, provider_name):
         ]
         missing = _announced_episodes(valid_urls, have, ambiguous_urls=ambiguous)
     else:
-        missing = _missing_episodes(series, have, ambiguous_urls=ambiguous)
+        missing = _missing_episodes(
+            series, have, language=language, ambiguous_urls=ambiguous
+        )
         # Filter out episodes that are in the feed but lack the required language
         feed_episodes = candidate.get("new_episodes_with_langs", {})
         missing = [
