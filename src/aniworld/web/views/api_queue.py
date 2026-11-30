@@ -108,12 +108,19 @@ def list_queue():
     Paged rows leave out `episodes`, the largest column by far and one the list
     never displays; fetch the queue unpaged if you need it.
     """
-    from ...models.common.common import get_ffmpeg_progress
+    from ...models.common.common import (
+        get_ffmpeg_progress,
+        get_ffmpeg_progress_by_queue_item,
+    )
 
     args = request.args
     if not any(arg in args for arg in _PAGE_ARGS):
         return jsonify(
-            {"items": db.get_queue(), "ffmpeg_progress": get_ffmpeg_progress()}
+            {
+                "items": db.get_queue(),
+                "ffmpeg_progress": get_ffmpeg_progress(),
+                "ffmpeg_progress_by_item": get_ffmpeg_progress_by_queue_item(),
+            }
         )
 
     status = args.get("status") or None
@@ -150,6 +157,7 @@ def list_queue():
             "offset": offset,
             "counts": counts,
             "ffmpeg_progress": get_ffmpeg_progress(),
+            "ffmpeg_progress_by_item": get_ffmpeg_progress_by_queue_item(),
         }
     )
 

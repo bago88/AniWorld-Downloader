@@ -256,6 +256,23 @@ def test_the_download_widget_poll_has_running_row_counts_and_progress(
     assert set(body["ffmpeg_progress"]) >= {"percent", "bandwidth", "active"}
 
 
+def test_progress_is_also_listed_per_running_item(client, queue_item):
+    """Several items can run at once, each bar needs its own numbers."""
+    from aniworld.models.common import common
+
+    queue_id = queue_item("Naruto")
+    with common.progress_for_queue_item(queue_id):
+        with common._ffmpeg_progress_lock:
+            common._ffmpeg_progress.update(percent=12.0, active=True)
+        try:
+            body = client.get("/api/queue?limit=25").get_json()
+        finally:
+            with common._ffmpeg_progress_lock:
+                common._ffmpeg_progress.update(active=False)
+
+    assert body["ffmpeg_progress_by_item"][str(queue_id)]["percent"] == 12.0
+
+
 def test_an_empty_queue_is_an_empty_list(client):
     assert client.get("/api/queue").get_json()["items"] == []
 

@@ -556,3 +556,66 @@ def test_ffmpeg_fallback_keeps_the_segment_retries_and_gap_check(
     assert args[args.index("-seg_max_retry") + 1] == "3"
     assert "-rw_timeout" in args
     assert verify_complete
+
+
+def test_two_queue_items_keep_their_own_progress_and_cancel(work, cdn, monkeypatch):
+    """Two parallel HLS downloads side by side, as parallel queue items run them."""
+    from aniworld.playwright import captcha
+    from aniworld.web import db
+
+    fake = cdn(tokenized(20))
+    plain_get = fake.get
+    release = threading.Event()
+    cancel_first = threading.Event()
+
+    def held_get(url, **kwargs):
+        # Both downloads stop at segment 5 until the test has looked at them
+        if "seg5." in url:
+            release.wait(5)
+        return plain_get(url, **kwargs)
+
+    fake.get = held_get
+    monkeypatch.setattr(parallel_hls, "CANCEL_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(
+        db, "is_queue_force_cancelled", lambda qid: qid == 1 and cancel_first.is_set()
+    )
+    results = {}
+
+    def run_item(queue_id):
+        folder = work / str(queue_id)
+        folder.mkdir()
+        captcha._local.queue_id = queue_id
+        try:
+            with common.progress_for_queue_item(queue_id):
+                results[queue_id] = download(
+                    folder, url=f"{BASE}/master.m3u8?t={queue_id}"
+                )
+        except Exception as exc:
+            results[queue_id] = exc
+        finally:
+            captcha._local.queue_id = None
+
+    threads = [threading.Thread(target=run_item, args=(qid,)) for qid in (1, 2)]
+    for thread in threads:
+        thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            progress = common.get_ffmpeg_progress_by_queue_item()
+            if all(progress.get(qid, {}).get("percent") == 25.0 for qid in (1, 2)):
+                break
+            time.sleep(0.01)
+        assert set(progress) == {1, 2}
+        assert all(progress[qid]["active"] for qid in (1, 2))
+        assert all(progress[qid]["time"] == "5/20 segments" for qid in (1, 2))
+        cancel_first.set()
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(10)
+
+    assert isinstance(results[1], common.DownloadCancelled)
+    paths, stats = results[2]
+    assert paths[0].read_bytes() == b"".join(str(i).encode() for i in range(20))
+    assert stats.segments == 20
+    assert common.get_ffmpeg_progress_by_queue_item() == {}
