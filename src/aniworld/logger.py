@@ -84,7 +84,17 @@ class PlainFormatter(logging.Formatter):
                 del record.func_info
 
 
-# TODO: This does not respect env debug mode
+LOG_LEVEL_NAMES = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def log_level_from_env():
+    """Debug mode wins; otherwise ANIWORLD_LOG_LEVEL, defaulting to WARNING."""
+    if os.getenv("ANIWORLD_DEBUG_MODE", "0") == "1":
+        return logging.DEBUG
+    name = os.getenv("ANIWORLD_LOG_LEVEL", "").strip().upper()
+    return getattr(logging, name) if name in LOG_LEVEL_NAMES else logging.WARNING
+
+
 def get_logger(name=__name__, level=None):
     """Return a logger that writes to both file and stdout, colored in console."""
     global _global_logger
@@ -108,10 +118,7 @@ def get_logger(name=__name__, level=None):
         console_handler.setFormatter(ColorFormatter(log_format, datefmt=date_format))
         _global_logger.addHandler(console_handler)
 
-        # Determine log level from env or argument
-        env_debug = os.getenv("ANIWORLD_DEBUG_MODE", "0")
-        level = level or (logging.DEBUG if env_debug == "1" else logging.WARNING)
-        _global_logger.setLevel(level)
+        _global_logger.setLevel(level or log_level_from_env())
 
         # Reduce noise from urllib3
         logging.getLogger("urllib3").setLevel(logging.WARNING)
