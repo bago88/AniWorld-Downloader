@@ -25,6 +25,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["enable_library"] is True, "the library is on unless turned off"
     assert settings["enable_autosync"] is False
     assert settings["movie_folder"] is True
+    assert settings["parallel_hls"] is False
     assert settings["output_format"] == "mkv"
 
 
@@ -62,6 +63,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("enable_sto", "ANIWORLD_ENABLE_STO"),
         ("enable_mangafire", "ANIWORLD_ENABLE_MANGAFIRE"),
         ("movie_folder", "ANIWORLD_MOVIE_FOLDER"),
+        ("parallel_hls", "ANIWORLD_PARALLEL_HLS"),
     ],
 )
 def test_every_toggle_round_trips(field, env_key):

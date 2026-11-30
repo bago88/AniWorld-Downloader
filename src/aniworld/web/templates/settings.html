@@ -164,6 +164,16 @@
           <p class="hint" data-i18n="settings.movie_folder_hint">
             When off, a movie is saved straight into the download path instead of a "Title (Year)" folder.
           </p>
+
+          <label class="checkbox">
+            <input type="checkbox" id="parallelHls" data-setting="parallel_hls" />
+            <span data-i18n="settings.parallel_hls">Parallel HLS downloads (VOE, Filemoon, Vidmoly)</span>
+          </label>
+          <p class="hint" data-i18n="settings.parallel_hls_hint">
+            Fetches the segments of these hosters over several connections and resumes when a stream link expires
+            mid-download. Falls back to FFmpeg when it fails. The number of connections comes from
+            ANIWORLD_HLS_CONCURRENCY; 4 is a good start.
+          </p>
         </section>
       </section>
 

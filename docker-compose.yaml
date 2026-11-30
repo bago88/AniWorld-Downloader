@@ -55,7 +55,8 @@ services:
     #   ANIWORLD_DISABLE_ENGLISH_SUB: "0"
     #   ANIWORLD_PROVIDER: "VOE"
     #   ANIWORLD_PROVIDER_FALLBACK_ORDER: "VOE,Vidmoly,Vidoza,Doodstream"
-    #   ANIWORLD_HLS_CONCURRENCY: "8"
+    #   ANIWORLD_HLS_CONCURRENCY: "8"  # 4 is a sensible start with ANIWORLD_PARALLEL_HLS
+    #   ANIWORLD_PARALLEL_HLS: "0"  # parallel, resumable HLS for VOE, Filemoon, Vidmoly
 
     #   # Output files
     #   ANIWORLD_NAMING_TEMPLATE: "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"
