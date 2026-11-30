@@ -318,7 +318,7 @@ DONE_LINE = re.compile(
     r"threads=(?P<threads>\d+) segments=(?P<segments>\d+) bytes=(?P<bytes>\d+) "
     r"seconds=(?P<seconds>\d+\.\d) mb_s=(?P<mb_s>\d+\.\d\d) "
     r"resolves=(?P<resolves>\d+) segment_retries=(?P<retries>\d+) "
-    r"fallback=(?P<fallback>none|unsupported|error)$"
+    r"fallback=(?P<fallback>none|unsupported|error|paused)$"
 )
 
 
@@ -339,6 +339,7 @@ def wiring(monkeypatch, tmp_path):
     monkeypatch.setattr(common, "logger", log)
     monkeypatch.setattr(common, "_download_full_stream", full_stream)
     monkeypatch.setattr(common, "_run_ffmpeg_with_progress", mux)
+    monkeypatch.setattr(parallel_hls, "provider_pause", parallel_hls.ProviderPause())
     monkeypatch.setenv("ANIWORLD_PARALLEL_HLS", "1")
 
     def fetch(provider, episode, url=f"{BASE}/master.m3u8?t=1"):
@@ -385,6 +386,43 @@ def test_failed_parallel_download_retries_once_with_ffmpeg(wiring, cdn):
     assert (fields["mode"], fields["fallback"]) == ("ffmpeg", "error")
     assert fields["bytes"] == "1000"
     assert any(level == "warning" for level, _ in wiring.log.lines)
+
+
+def test_repeated_failures_pause_the_parallel_path_for_that_provider(
+    wiring, cdn, monkeypatch
+):
+    cdn(tokenized(8), broken={"seg4.ts": 99})
+    for _ in range(parallel_hls.FAILURES_BEFORE_PAUSE):
+        wiring.fetch("Filemoon", Episode([f"{BASE}/master.m3u8?t=fresh"]))
+
+    parallel_calls = []
+    monkeypatch.setattr(
+        parallel_hls, "download_parallel_hls", lambda *a, **k: parallel_calls.append(a)
+    )
+    wiring.fetch("Filemoon", Episode([]))
+
+    paused = DONE_LINE.match(wiring.log.done()[-1]).groupdict()
+    assert (paused["mode"], paused["fallback"]) == ("ffmpeg", "paused")
+    assert parallel_calls == []
+    assert parallel_hls.provider_pause.is_paused("Filemoon")
+    assert not parallel_hls.provider_pause.is_paused("VOE")
+
+
+def test_the_pause_ends_and_a_success_resets_the_count(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(parallel_hls.time, "monotonic", lambda: clock[0])
+    pause = parallel_hls.ProviderPause()
+
+    pause.record_failure("VOE")
+    pause.record_success("VOE")
+    for _ in range(parallel_hls.FAILURES_BEFORE_PAUSE - 1):
+        assert pause.record_failure("VOE") is False
+    assert not pause.is_paused("VOE")
+    assert pause.record_failure("VOE") is True
+    assert pause.is_paused("VOE")
+
+    clock[0] += parallel_hls.PAUSE_SECONDS + 1
+    assert not pause.is_paused("VOE")
 
 
 def test_unsupported_playlist_goes_to_ffmpeg_unchanged(wiring, cdn):

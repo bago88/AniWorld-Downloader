@@ -33,8 +33,49 @@ CANCEL_POLL_SECONDS = 1.0
 DURATION_TOLERANCE = 0.001
 
 
+FAILURES_BEFORE_PAUSE = 3
+PAUSE_SECONDS = 30 * 60
+
+
 def parallel_hls_enabled():
     return os.getenv("ANIWORLD_PARALLEL_HLS", "0") == "1"
+
+
+class ProviderPause:
+    """Stop trying the parallel path for a provider after repeated failures.
+
+    Every failed parallel attempt still falls back to FFmpeg, but when a
+    provider changes something the parallel path would fail first on every
+    episode. After a few failures in a row the provider goes straight to FFmpeg
+    for a while, then the parallel path gets another chance.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._failures = {}
+        self._paused_until = {}
+
+    def is_paused(self, provider):
+        with self._lock:
+            return time.monotonic() < self._paused_until.get(provider, 0.0)
+
+    def record_success(self, provider):
+        with self._lock:
+            self._failures[provider] = 0
+
+    def record_failure(self, provider):
+        """Count a failure; return True when this one starts a pause."""
+        with self._lock:
+            failures = self._failures.get(provider, 0) + 1
+            if failures < FAILURES_BEFORE_PAUSE:
+                self._failures[provider] = failures
+                return False
+            self._failures[provider] = 0
+            self._paused_until[provider] = time.monotonic() + PAUSE_SECONDS
+            return True
+
+
+provider_pause = ProviderPause()
 
 
 def wants_parallel_hls(provider_name, stream_url):

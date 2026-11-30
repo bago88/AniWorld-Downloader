@@ -1543,11 +1543,20 @@ def _fetch_full_stream(
     a freshly resolved stream URL. Every HLS download logs one "HLS done" line.
     """
     from .hls import HLSUnsupported
-    from .parallel_hls import DownloadStats, wants_parallel_hls
+    from .parallel_hls import (
+        PAUSE_SECONDS,
+        DownloadStats,
+        provider_pause,
+        wants_parallel_hls,
+    )
 
     started = time.monotonic()
     fallback = "none"
-    if wants_parallel_hls(provider_name, stream_url):
+    use_parallel = wants_parallel_hls(provider_name, stream_url)
+    if use_parallel and provider_pause.is_paused(provider_name):
+        use_parallel = False
+        fallback = "paused"
+    if use_parallel:
         try:
             stats = _download_full_stream_parallel(
                 self,
@@ -1569,9 +1578,15 @@ def _fetch_full_stream(
             logger.warning(
                 f"[HLS] parallel download failed ({exc}), retrying once with FFmpeg"
             )
+            if provider_pause.record_failure(provider_name):
+                logger.warning(
+                    f"[HLS] parallel download failed repeatedly for {provider_name}, "
+                    f"using FFmpeg for the next {PAUSE_SECONDS // 60} minutes"
+                )
             stream_url = _fresh_stream_url(self)
             started = time.monotonic()
         else:
+            provider_pause.record_success(provider_name)
             _log_hls_done(
                 provider_name, "parallel", stats, time.monotonic() - started, fallback
             )
