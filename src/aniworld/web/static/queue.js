@@ -58,8 +58,7 @@
     const count = item.total_episodes || 1;
     const done = item.current_episode || 0;
     if (item.status === "completed") return 100;
-    // ffmpeg reports one percentage for the file it is writing right now, and
-    // the worker only ever runs one item, so it belongs to the running one
+    // the live percentage of the episodes this item is writing right now
     const partial =
       item.status === "running" && ffmpeg.active ? (ffmpeg.percent || 0) / 100 : 0;
     return Math.min(100, Math.round(((done + partial) / count) * 100));
@@ -280,7 +279,7 @@
     list.innerHTML = markup;
   }
 
-  function render(items, ffmpeg) {
+  function render(items, progressByItem) {
     if (!items.length) {
       const message =
         state.status || state.q
@@ -296,6 +295,7 @@
     items.forEach((item, index) => {
       wanted.add(String(item.id));
       let node = list.querySelector(`[data-item="${item.id}"]`);
+      const ffmpeg = progressByItem[item.id] || {};
       if (node) {
         node = paint(node, item, ffmpeg);
       } else {
@@ -371,7 +371,7 @@
         return refresh();
       }
 
-      render(data.items || [], data.ffmpeg_progress || {});
+      render(data.items || [], data.ffmpeg_progress_by_item || {});
       paintControls(data.counts);
       loaded = true;
     } catch (error) {

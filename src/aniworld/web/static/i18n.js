@@ -160,7 +160,7 @@
       "settings.parallel_downloads": "Mehrere Folgen gleichzeitig laden",
       "settings.parallel_episodes": "Folgen gleichzeitig",
       "settings.parallel_downloads_hint":
-        "Anbieter wie VOE begrenzen das Tempo pro Stream, deshalb sind die Folgen eines Auftrags schneller fertig, wenn mehrere gleichzeitig laden. Jeder Stream braucht etwa 2–4 MB/s: 2 passen zu einer 50-Mbit/s-Leitung, 3 zu 100 Mbit/s. Mehr, als die Leitung schafft, bremst nur jede Folge aus. Verschiedene Aufträge laufen weiterhin nacheinander.",
+        "Anbieter wie VOE begrenzen das Tempo pro Stream, deshalb sind Folgen schneller fertig, wenn mehrere gleichzeitig laden. Freie Plätze gehen zuerst an den ältesten Auftrag, dann an die nächsten, so füllen auch einzelne Folgen sie. Jeder Stream braucht etwa 2–4 MB/s: 2 passen zu einer 50-Mbit/s-Leitung, 3 zu 100 Mbit/s. Mehr, als die Leitung schafft, bremst nur jede Folge aus.",
       "settings.lang_separation": "Sprachen in eigene Ordner trennen",
       "settings.lang_separation_hint":
         "Downloads werden pro Sprache in Unterordner sortiert (german-dub/, english-sub/, ...).",

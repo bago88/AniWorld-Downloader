@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import ffmpeg
@@ -461,10 +462,13 @@ class _ProgressBoard:
     Writers update their own slot like a dict; ``snapshot`` merges every
     active slot so parallel downloads show up as one queue item. The merged
     percent adds up, as the queue counts it in episodes on top of the done ones.
+    A thread can be assigned to a queue item so ``by_owner`` can tell several
+    running items apart.
     """
 
     def __init__(self):
         self._slots = {}
+        self._owners = {}
 
     @staticmethod
     def key():
@@ -480,20 +484,37 @@ class _ProgressBoard:
     def get(self, name, default=None):
         return self._slots.get(self.key(), {}).get(name, default)
 
+    def assign(self, owner):
+        self._owners[self.key()] = owner
+
+    def release(self):
+        self._owners.pop(self.key(), None)
+
     def snapshot(self):
-        active = list(self._slots.values())
-        if not active:
-            return dict(_IDLE_PROGRESS)
-        if len(active) == 1:
-            return dict(active[0])
-        rates = [_megabytes_per_second(slot["bandwidth"]) for slot in active]
-        return {
-            "percent": round(sum(slot["percent"] for slot in active), 1),
-            "time": " | ".join(slot["time"] for slot in active if slot["time"]),
-            "speed": " | ".join(slot["speed"] for slot in active if slot["speed"]),
-            "bandwidth": f"{sum(rates):.1f} MB/s" if any(rates) else "",
-            "active": True,
-        }
+        return _merged(list(self._slots.values()))
+
+    def by_owner(self):
+        grouped = {}
+        for key, slot in self._slots.items():
+            owner = self._owners.get(key)
+            if owner is not None:
+                grouped.setdefault(owner, []).append(slot)
+        return {owner: _merged(slots) for owner, slots in grouped.items()}
+
+
+def _merged(active):
+    if not active:
+        return dict(_IDLE_PROGRESS)
+    if len(active) == 1:
+        return dict(active[0])
+    rates = [_megabytes_per_second(slot["bandwidth"]) for slot in active]
+    return {
+        "percent": round(sum(slot["percent"] for slot in active), 1),
+        "time": " | ".join(slot["time"] for slot in active if slot["time"]),
+        "speed": " | ".join(slot["speed"] for slot in active if slot["speed"]),
+        "bandwidth": f"{sum(rates):.1f} MB/s" if any(rates) else "",
+        "active": True,
+    }
 
 
 def _megabytes_per_second(text):
@@ -512,6 +533,24 @@ def get_ffmpeg_progress():
     """Return a snapshot of the current ffmpeg download progress."""
     with _ffmpeg_progress_lock:
         return _ffmpeg_progress.snapshot()
+
+
+def get_ffmpeg_progress_by_queue_item():
+    """Live progress per queue item, for when several items run at once."""
+    with _ffmpeg_progress_lock:
+        return _ffmpeg_progress.by_owner()
+
+
+@contextmanager
+def progress_for_queue_item(queue_id):
+    """Count this thread's download progress towards ``queue_id``."""
+    with _ffmpeg_progress_lock:
+        _ffmpeg_progress.assign(queue_id)
+    try:
+        yield
+    finally:
+        with _ffmpeg_progress_lock:
+            _ffmpeg_progress.release()
 
 
 def _parse_ffmpeg_time(time_str):

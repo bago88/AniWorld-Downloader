@@ -2,7 +2,8 @@
 
 One global thread processes the queue a single item at a time, so downloads
 never fight over ffmpeg or the captcha browser. With parallel downloads
-enabled, episodes of that item are fetched two at a time.
+enabled, it keeps a few episodes downloading at once, taken from the oldest
+running item first and from the next queued items when that one runs dry.
 """
 
 import json
@@ -12,6 +13,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from ..logger import get_logger
+from ..models.common.common import progress_for_queue_item
 from ..providers import normalize_url, resolve_provider
 from . import db, paths
 from .media import mangafire_format
@@ -73,6 +75,10 @@ def _claim_next():
 
 def _run():
     while True:
+        if _parallel_episodes() > 1:
+            _run_in_parallel()
+            time.sleep(IDLE_SECONDS)
+            continue
         item = None
         try:
             item = _claim_next()
@@ -162,7 +168,8 @@ def _download_entry(queue_id, progress, entry, item, selected_path):
         # Tells the captcha module to stream its browser into this queue item
         captcha._local.queue_id = queue_id
         try:
-            episode.download()
+            with progress_for_queue_item(queue_id):
+                episode.download()
         finally:
             captcha._local.queue_id = None
     except Exception as exc:
@@ -185,9 +192,6 @@ def _process(item):
     queue_id = item["id"]
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
-    if _parallel_episodes() > 1 and len(entries) > 1:
-        _process_parallel(item, entries, selected_path)
-        return
     errors = []
 
     for index, entry in enumerate(entries):
@@ -205,43 +209,166 @@ def _process(item):
     _finish(item, errors)
 
 
-def _process_parallel(item, entries, selected_path):
-    """Download the item's episodes a few at a time."""
-    queue_id = item["id"]
-    workers = _parallel_episodes()
-    pending = iter(entries)
-    running = set()
-    errors = []
-    done = 0
-    cancelled = forced = False
-    with ThreadPoolExecutor(workers, thread_name_prefix="aniworld-episode") as pool:
-        while True:
-            while not cancelled and len(running) < workers:
-                entry = next(pending, None)
-                if entry is None:
-                    break
-                running.add(
-                    pool.submit(
-                        _download_entry, queue_id, done, entry, item, selected_path
-                    )
-                )
-            if not running:
-                break
-            finished, running = wait(running, return_when=FIRST_COMPLETED)
-            for future in finished:
-                failure = future.result()
-                if failure:
-                    errors.append(failure)
-                    db.update_queue_errors(queue_id, errors)
-            cancelled, forced = db.cancel_flags(queue_id)
-            # a forced stop killed these episodes part way, they do not count
-            if not forced:
-                done += len(finished)
+def _output_key(entry):
+    """Two downloads of the same episode URL would write the same file."""
+    url, _ = _episode_request(entry)
+    try:
+        url = normalize_url(url)
+    except Exception:
+        pass
+    return url.rstrip("/").lower()
 
-    if cancelled:
-        _finish_cancelled(item, done, forced, errors)
-    else:
-        _finish(item, errors)
+
+class _Job:
+    """A running queue item whose episodes share the parallel slots."""
+
+    def __init__(self, item):
+        self.item = item
+        self.id = item["id"]
+        self.entries = json.loads(item["episodes"])
+        self.selected_path = paths.target_path(
+            item["language"], item.get("custom_path_id")
+        )
+        self.started = 0
+        self.running = 0
+        self.done = 0
+        self.errors = []
+        self.cancelled = self.forced = False
+
+    def has_waiting(self):
+        return not self.cancelled and self.started < len(self.entries)
+
+    def next_entry(self):
+        return self.entries[self.started]
+
+    def is_finished(self):
+        return self.running == 0 and not self.has_waiting()
+
+    def refresh_cancel(self):
+        self.cancelled, self.forced = db.cancel_flags(self.id)
+
+    def finish(self):
+        if self.cancelled:
+            _finish_cancelled(self.item, self.done, self.forced, self.errors)
+        else:
+            _finish(self.item, self.errors)
+
+
+class _EpisodeScheduler:
+    """Keeps up to the parallel limit of episodes downloading at once.
+
+    Free slots go to the oldest running job first. Only once every running job
+    has started all its episodes is the next queued item claimed, so a queue of
+    single episode items still fills every slot.
+    """
+
+    def __init__(self, pool):
+        self.pool = pool
+        self.jobs = []
+        self.downloads = {}
+        self.busy_outputs = set()
+
+    def run(self):
+        """Download until nothing is running and nothing is queued."""
+        while True:
+            self._fill_slots()
+            self._finish_done_jobs()
+            if not self.downloads:
+                return
+            finished, _ = wait(
+                self.downloads, timeout=IDLE_SECONDS, return_when=FIRST_COMPLETED
+            )
+            for future in finished:
+                self._collect(future)
+            self._finish_done_jobs()
+
+    def fail_unfinished(self):
+        """After a worker error, let started episodes end, then fail their jobs."""
+        wait(self.downloads)
+        for job in self.jobs:
+            try:
+                db.set_queue_status(job.id, "failed")
+            except Exception:
+                logger.exception("Could not mark queue item %s as failed", job.id)
+        self.jobs = []
+
+    def _fill_slots(self):
+        limit = _parallel_episodes()
+        while len(self.downloads) < limit:
+            job = self._next_startable_job()
+            if job:
+                self._start(job)
+            elif limit == 1 or not self._claim_next_job():
+                break
+
+    def _next_startable_job(self):
+        for job in self.jobs:
+            if not job.has_waiting():
+                continue
+            job.refresh_cancel()
+            if job.has_waiting() and not self._is_busy(job.next_entry()):
+                return job
+        return None
+
+    def _is_busy(self, entry):
+        return _output_key(entry) in self.busy_outputs
+
+    def _claim_next_job(self):
+        # A job held back by a busy output file still waits its turn. Claiming
+        # past it would mark every queued item running.
+        if any(job.has_waiting() for job in self.jobs):
+            return False
+        item = db.get_next_queued()
+        if not item:
+            return False
+        db.set_queue_status(item["id"], "running")
+        try:
+            self.jobs.append(_Job(item))
+        except Exception:
+            logger.exception("Could not start queue item %s", item["id"])
+            db.set_queue_status(item["id"], "failed")
+        return True
+
+    def _start(self, job):
+        entry = job.next_entry()
+        future = self.pool.submit(
+            _download_entry, job.id, job.done, entry, job.item, job.selected_path
+        )
+        output = _output_key(entry)
+        job.started += 1
+        job.running += 1
+        self.busy_outputs.add(output)
+        self.downloads[future] = (job, output)
+
+    def _collect(self, future):
+        job, output = self.downloads.pop(future)
+        self.busy_outputs.discard(output)
+        job.running -= 1
+        failure = future.result()
+        if failure:
+            job.errors.append(failure)
+            db.update_queue_errors(job.id, job.errors)
+        job.refresh_cancel()
+        # a forced stop killed this episode part way, it does not count
+        if not job.forced:
+            job.done += 1
+
+    def _finish_done_jobs(self):
+        for job in [job for job in self.jobs if job.is_finished()]:
+            job.finish()
+            self.jobs.remove(job)
+
+
+def _run_in_parallel():
+    with ThreadPoolExecutor(
+        MAX_PARALLEL_EPISODES, thread_name_prefix="aniworld-episode"
+    ) as pool:
+        scheduler = _EpisodeScheduler(pool)
+        try:
+            scheduler.run()
+        except Exception:
+            logger.exception("Queue worker error")
+            scheduler.fail_unfinished()
 
 
 def _finish_cancelled(item, done, forced, errors):
