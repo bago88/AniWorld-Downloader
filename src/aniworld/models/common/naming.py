@@ -46,6 +46,7 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
 
 _YEARS = r"\d{4}(?:-\d{4})?"
 _FOLDER_CACHE_SECONDS = 30
+_FOLDER_CACHE_LIMIT = 256
 _folder_cache = {}
 
 
@@ -78,9 +79,10 @@ def _existing_series_folder(root, part, values):
     pattern = re.compile(re.escape(prefix) + f"(?P<years>{_YEARS})" + re.escape(suffix))
     key = (str(root), pattern.pattern)
     now = time.monotonic()
-    cached = _folder_cache.get(key)
-    if cached and now - cached[0] < _FOLDER_CACHE_SECONDS:
-        return cached[1]
+    listed_at, found = _folder_cache.get(key, (None, None))
+    fresh = listed_at is not None and now - listed_at < _FOLDER_CACHE_SECONDS
+    if fresh and (found is None or found.is_dir()):
+        return found
     matches = sorted(
         (
             entry
@@ -96,6 +98,8 @@ def _existing_series_folder(root, part, values):
             matches[-1].name,
         )
     found = matches[-1] if matches else None
+    if len(_folder_cache) >= _FOLDER_CACHE_LIMIT:
+        _folder_cache.clear()
     _folder_cache[key] = (now, found)
     return found
 

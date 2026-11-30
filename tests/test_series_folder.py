@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from aniworld.models import AniworldEpisode, SerienstreamEpisode
+from aniworld.models.common import naming
 
 RENDERED = "Example (2025-2026) [imdbid-tt100]"
 TEMPLATE = (
@@ -100,3 +101,21 @@ def test_without_an_imdb_id_the_template_decides(episode, tmp_path):
         _series_folder_of(episode(imdb=None))
         == tmp_path / "Example (2025-2026) [imdbid-None]"
     )
+
+
+def test_a_remembered_folder_that_vanished_is_looked_up_again(episode, tmp_path):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    assert _series_folder_of(episode()) == old
+    renamed = tmp_path / "Example (2025-2025) [imdbid-tt100] old"
+    old.rename(renamed)
+    newer = _folder(tmp_path, "Example (2024-2025) [imdbid-tt100]")
+    assert _series_folder_of(episode()) == newer
+
+
+def test_the_folder_listing_cache_stays_small(episode, tmp_path, monkeypatch):
+    monkeypatch.setattr(naming, "_folder_cache", {})
+    for index in range(naming._FOLDER_CACHE_LIMIT + 5):
+        root = tmp_path / str(index)
+        root.mkdir()
+        naming._existing_series_folder(root, "{title} ({year})", {"title": "X"})
+    assert len(naming._folder_cache) <= naming._FOLDER_CACHE_LIMIT
