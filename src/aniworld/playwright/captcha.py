@@ -102,6 +102,12 @@ _RESPONSE_INPUTS = {
     "hcaptcha": "h-captcha-response",
     "recaptcha": "g-recaptcha-response",
 }
+_PLAYER_MODAL_OPEN_JS = """() => Boolean(
+    document.querySelector('#playerPrepareModal')?.getClientRects().length)"""
+
+
+class SiteVerificationFailed(RuntimeError):
+    """The site itself, not a hoster, kept its verification unsolved."""
 
 
 def _captcha_timeout(default):
@@ -178,6 +184,19 @@ _CHALLENGE_PAGE_JS = """() => /just a moment|attention required|checking your br
     .test(document.title) || Boolean(document.querySelector(
         '#challenge-running, #cf-challenge-running, #challenge-form, [data-ddg-origin], '
         + 'script[src*="/.well-known/ddos-guard/"]'))"""
+
+
+def _verification_left_open(page) -> bool:
+    """Tell an unsolved challenge apart from a hoster that never loaded."""
+    try:
+        modal_open = page.evaluate(_PLAYER_MODAL_OPEN_JS)
+        widgets = [widget for frame in page.frames for widget in _widgets(frame)]
+    except Error:
+        return False
+    return any(
+        not widget["ready"] and (modal_open or not widget.get("modal"))
+        for widget in widgets
+    )
 
 
 def _is_captcha_page_dom(page) -> bool:
@@ -592,7 +611,9 @@ def _raise_if_force_cancelled():
         raise DownloadCancelled("Download cancelled")
 
 
-def _solve(url, prepare=None, timeout=300, optional_widgets=(), html=False):
+def _solve(
+    url, prepare=None, timeout=300, optional_widgets=(), html=False, on_timeout=None
+):
     timeout = _captcha_timeout(timeout)
     with (
         _solving(url) as session,
@@ -681,6 +702,8 @@ def _solve(url, prepare=None, timeout=300, optional_widgets=(), html=False):
                 logger.debug("CAPTCHA document changed during interaction: %s", exc)
             page.wait_for_timeout(500)
         logger.warning("CAPTCHA timed out after %ss: %s", timeout, url)
+        if on_timeout:
+            on_timeout(page, timeout)
         return None
 
 
@@ -725,9 +748,21 @@ def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=Non
                 f"S.to player button not found for {provider_name} ({language_label})"
             )
 
+    def report_unsolved(page, timeout):
+        # Every hoster opens this same S.to modal, so another attempt meets it again.
+        if _verification_left_open(page):
+            raise SiteVerificationFailed(
+                f"S.to verification was not solved within {timeout}s "
+                f"(the CAPTCHA on S.to failed or was left open): {episode_url}"
+            )
+
     # S.to accepts Weiter without a solved Turnstile; ALTCHA still has to pass.
     return _solve(
-        episode_url, prepare=prepare, timeout=90, optional_widgets=("turnstile",)
+        episode_url,
+        prepare=prepare,
+        timeout=90,
+        optional_widgets=("turnstile",),
+        on_timeout=report_unsolved,
     )
 
 
