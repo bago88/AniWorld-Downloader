@@ -1621,6 +1621,10 @@ body[data-site="htv"] {
   color: var(--text-muted);
 }
 
+.queue-errors .btn {
+  margin-top: 6px;
+}
+
 /* ===== Captcha ===== */
 .captcha-hint {
   font-size: 0.85rem;

@@ -97,6 +97,7 @@
       "queue.solve_captcha": "Captcha lösen",
       "queue.open_captcha": "Captcha im Browser lösen",
       "queue.errors": "Fehler",
+      "queue.dismiss_errors": "Fehler ausblenden",
       "queue.episode_of": "Episode {current} von {total}",
       "queue.status.queued": "Wartet",
       "queue.status.running": "Läuft",

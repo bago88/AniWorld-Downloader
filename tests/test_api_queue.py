@@ -277,6 +277,33 @@ def test_retrying_something_that_did_not_fail_is_refused(client, queue_item):
     assert "retryable" in response.get_json()["error"]
 
 
+def test_dismiss_errors(client, queue_item):
+    queue_id = queue_item()
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep1", "error": "boom"}])
+    db.set_queue_status(queue_id, "completed")
+
+    assert client.post(f"/api/queue/{queue_id}/dismiss-errors").status_code == 200
+    assert db.get_queue_item(queue_id)["errors"] == "[]"
+
+
+def test_dismissing_errors_of_a_running_item_is_refused(client, queue_item):
+    queue_id = queue_item()
+    db.update_queue_errors(queue_id, [{"error": "boom"}])
+    db.set_queue_status(queue_id, "running")
+
+    assert client.post(f"/api/queue/{queue_id}/dismiss-errors").status_code == 400
+    assert db.get_queue_item(queue_id)["errors"] != "[]"
+
+
+def test_dismissing_errors_refuses_a_form_body(client, queue_item):
+    queue_id = queue_item()
+    db.set_queue_status(queue_id, "failed")
+    response = client.post(
+        f"/api/queue/{queue_id}/dismiss-errors", data={"anything": "1"}
+    )
+    assert response.status_code == 415
+
+
 @pytest.mark.parametrize("direction", ["up", "down"])
 def test_move(client, queue_item, direction):
     first, second = queue_item("A"), queue_item("B")

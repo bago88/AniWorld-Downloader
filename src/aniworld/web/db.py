@@ -654,6 +654,19 @@ def update_queue_errors(queue_id, errors):
         )
 
 
+def dismiss_queue_errors(queue_id):
+    with session() as conn:
+        item = _row(conn, "SELECT status FROM download_queue WHERE id = ?", (queue_id,))
+        if not item:
+            return False, "Item not found"
+        if item["status"] not in ("completed", "failed", "cancelled"):
+            return False, "Only finished items can have their errors dismissed"
+        conn.execute(
+            "UPDATE download_queue SET errors = '[]' WHERE id = ?", (queue_id,)
+        )
+    return True, None
+
+
 def cancel_queue_item(queue_id, force=False):
     """Ask a download to stop.
 
@@ -721,12 +734,17 @@ def cancel_flags(queue_id):
 
 
 def requeue_item(queue_id):
+    """Queue a stopped item again.
+
+    Its errors stay until the worker reaches each episode again, so a retry
+    that gets cancelled early still shows what is left to fix.
+    """
     with session() as conn:
         item = _row(conn, "SELECT status FROM download_queue WHERE id = ?", (queue_id,))
         if not item or item["status"] not in ("failed", "cancelled"):
             return False
         conn.execute(
-            "UPDATE download_queue SET status = 'queued', errors = '[]', "
+            "UPDATE download_queue SET status = 'queued', "
             "current_episode = 0, current_url = NULL, started_at = NULL, "
             "completed_at = NULL, cancel_requested = 0, force_cancelled = 0, "
             "captcha_url = NULL WHERE id = ?",

@@ -153,6 +153,27 @@ def _captcha_hint(provider, error):
     return None
 
 
+def _stored_errors(item):
+    """The item's error list, with old plain string entries turned into dicts."""
+    try:
+        entries = json.loads(item.get("errors") or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [
+        entry if isinstance(entry, dict) else {"error": str(entry)} for entry in entries
+    ]
+
+
+def _forget_errors_of(errors, url):
+    """Drop the errors recorded for one episode. Returns whether any were."""
+    kept = [entry for entry in errors if entry.get("url") != url]
+    removed = len(kept) != len(errors)
+    errors[:] = kept
+    return removed
+
+
 def _process(item):
     """Download every episode of a queue item. Returns its final status."""
     from ..playwright import captcha
@@ -160,7 +181,8 @@ def _process(item):
     queue_id = item["id"]
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
-    errors = []
+    errors = _stored_errors(item)
+    failed_urls = []
 
     for index, entry in enumerate(entries):
         url, extra = _episode_request(entry)
@@ -186,7 +208,12 @@ def _process(item):
                 page_url = _captcha_hint(provider, exc)
                 if page_url:
                     failure["captcha_url"] = page_url(url)
+                _forget_errors_of(errors, url)
                 errors.append(failure)
+                failed_urls.append(url)
+                db.update_queue_errors(queue_id, errors)
+        else:
+            if _forget_errors_of(errors, url):
                 db.update_queue_errors(queue_id, errors)
 
         cancelled, forced = db.cancel_flags(queue_id)
@@ -200,7 +227,7 @@ def _process(item):
             done = index if forced else index + 1
             db.update_queue_progress(queue_id, done, "")
             # asking to stop after the last episode still leaves everything on disk
-            everything_done = not forced and done >= len(entries) and not errors
+            everything_done = not forced and done >= len(entries) and not failed_urls
             status = "completed" if everything_done else "cancelled"
             db.set_queue_status(queue_id, status)
             if everything_done and item.get("source") == "discord":
@@ -208,7 +235,12 @@ def _process(item):
             return status
 
     db.update_queue_progress(queue_id, len(entries), "")
-    status = "failed" if errors and len(errors) == len(entries) else "completed"
+    # Every episode had its turn, so anything not failing this run is stale
+    current_errors = [entry for entry in errors if entry.get("url") in failed_urls]
+    if current_errors != errors:
+        db.update_queue_errors(queue_id, current_errors)
+    all_failed = failed_urls and len(failed_urls) == len(entries)
+    status = "failed" if all_failed else "completed"
     db.set_queue_status(queue_id, status)
 
     if status == "completed" and item.get("source") == "discord":
