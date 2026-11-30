@@ -2,9 +2,10 @@
 
 import os
 import re
+import time
 from pathlib import Path
 
-from ...config import NAMING_TEMPLATE, VIDEO_EXTENSIONS
+from ...config import NAMING_TEMPLATE, VIDEO_EXTENSIONS, logger
 from .common import clean_title
 from .numbering import (
     downloaded_episode_owners,
@@ -54,11 +55,81 @@ def numbered_episode_path(
     base = Path(episode.selected_path)
     series_folder = getattr(episode, "series_folder", None)
     if parts:
-        base = Path(series_folder) if series_folder else base / render(parts[0])
+        base = (
+            Path(series_folder)
+            if series_folder
+            else _series_folder(base, parts[0], values, render)
+        )
     folder = base.joinpath(*(render(part) for part in parts[1:]))
     if "." in filename:
         filename = filename.rsplit(".", 1)[0]
     return base, folder / f"{render(filename)}.{episode._file_extension}"
+
+
+_YEARS = r"\d{4}(?:-\d{4})?"
+_FOLDER_CACHE_SECONDS = 30
+_FOLDER_CACHE_LIMIT = 256
+_folder_cache = {}
+
+
+def _series_folder(root, part, values, render):
+    """The rendered series folder, or the one this series already has on disk.
+
+    The year span in the default template grows while a series airs, so a new
+    episode would otherwise start a second folder next to the first one. A
+    folder is reused when it differs from the rendered one only in its years
+    and the series has an IMDb id to tell it apart from a same-titled one.
+    """
+    rendered = root / render(part)
+    if not values["imdbid"] or "{imdbid}" not in part or "{year}" not in part:
+        return rendered
+    try:
+        if rendered.is_dir():
+            return rendered
+        return _existing_series_folder(root, part, values) or rendered
+    except OSError:
+        return rendered
+
+
+def _existing_series_folder(root, part, values):
+    """Newest folder matching the rendered part with any years.
+
+    Paths are rendered many times per episode, so the listing is kept briefly.
+    """
+    marker = "\0"
+    prefix, _, suffix = part.format(**{**values, "year": marker}).partition(marker)
+    pattern = re.compile(re.escape(prefix) + f"(?P<years>{_YEARS})" + re.escape(suffix))
+    key = (str(root), pattern.pattern)
+    now = time.monotonic()
+    listed_at, found = _folder_cache.get(key, (None, None))
+    fresh = listed_at is not None and now - listed_at < _FOLDER_CACHE_SECONDS
+    if fresh and (found is None or found.is_dir()):
+        return found
+    matches = sorted(
+        (
+            entry
+            for entry in root.iterdir()
+            if pattern.fullmatch(entry.name) and entry.is_dir()
+        ),
+        key=lambda entry: _year_span(pattern.fullmatch(entry.name)["years"]),
+    )
+    if len(matches) > 1:
+        logger.warning(
+            "%d folders for one series, saving into the newest: %s",
+            len(matches),
+            matches[-1].name,
+        )
+    found = matches[-1] if matches else None
+    if len(_folder_cache) >= _FOLDER_CACHE_LIMIT:
+        _folder_cache.clear()
+    _folder_cache[key] = (now, found)
+    return found
+
+
+def _year_span(years):
+    """(end, start) of a year range, so the latest end sorts last."""
+    start, _, end = years.partition("-")
+    return int(end or start), int(start)
 
 
 def legacy_numbered_episode_paths(episode):
