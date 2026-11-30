@@ -99,7 +99,17 @@
       card.hidden = true;
       return;
     }
-    show(items[0], data.total || items.length, data.ffmpeg_progress || {});
+    const item = items[0];
+    show(item, data.total || items.length, itemProgress(item, data));
+  }
+
+  // With parallel downloads several items run at once; the per-item numbers
+  // keep another item's episodes out of this card
+  function itemProgress(item, data) {
+    const byItem = data.ffmpeg_progress_by_item || {};
+    if (byItem[item.id]) return byItem[item.id];
+    // the overall numbers only when they cannot belong to another item
+    return Object.keys(byItem).length ? {} : data.ffmpeg_progress || {};
   }
 
   collapseBtn.addEventListener("click", () => {
