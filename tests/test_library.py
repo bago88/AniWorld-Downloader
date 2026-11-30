@@ -1,6 +1,7 @@
 """Library browsing and deleting, including the traversal guards."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -546,3 +547,24 @@ def test_a_temp_episode_with_the_marker_mid_name_is_not_shown(downloads):
     (folder / "Naruto S01E001.temp_full.mkv").write_bytes(b"x")
     result = library.read_title("Naruto")
     assert result["seasons"] == {}
+
+
+def test_reading_a_title_only_stats_files_that_can_be_listed(downloads, monkeypatch):
+    season = downloads / "Naruto" / "Season 1"
+    season.mkdir(parents=True)
+    (season / "Naruto S01E001.mkv").write_bytes(b"x")
+    (season / "folder.jpg").write_bytes(b"x")
+    (season / "notes.txt").write_bytes(b"x")
+    asked = []
+    real_is_file = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        asked.append(self.name)
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+    library.read_title("Naruto")
+
+    assert "folder.jpg" not in asked
+    assert "notes.txt" not in asked

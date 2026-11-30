@@ -137,7 +137,7 @@ def _first_video_file(folder):
 
     try:
         for file in sorted(folder.rglob("*")):
-            if file.is_file() and file.suffix.lower() in VIDEO_EXTENSIONS:
+            if file.suffix.lower() in VIDEO_EXTENSIONS and file.is_file():
                 return file
     except OSError:
         pass

@@ -100,7 +100,7 @@ def list_titles(custom_path_id=None, lang_folder=None):
     titles = [
         entry.name
         for entry in entries
-        if entry.is_dir() and entry.name not in skip and not entry.name.startswith(".")
+        if entry.name not in skip and not entry.name.startswith(".") and entry.is_dir()
     ]
     titles.sort(key=str.lower)
     return titles
@@ -115,10 +115,10 @@ def _movie_files(target):
     files = [
         f
         for f in target.rglob("*")
-        if f.is_file()
-        and not is_partial_download(f)
-        and f.suffix.lower() in VIDEO_EXTENSIONS
+        if f.suffix.lower() in VIDEO_EXTENSIONS
         and not EPISODE_RE.search(f.name)
+        and not is_partial_download(f)
+        and f.is_file()
     ]
     files.sort(key=lambda f: f.name.lower())
     return files
@@ -190,10 +190,8 @@ def read_title(folder, custom_path_id=None, lang_folder=None):
     total_episodes = 0
 
     for file in target.rglob("*"):
-        if not file.is_file() or is_partial_download(file):
-            continue
         match = EPISODE_RE.search(file.name)
-        if not match:
+        if not match or is_partial_download(file) or not file.is_file():
             continue
 
         season = str(int(match.group(1)))
@@ -322,10 +320,10 @@ def delete(folder, season=None, episode=None, custom_path_id=None, lang_folder=N
     for file in list(target.rglob("*")):
         match = EPISODE_RE.search(file.name)
         if (
-            file.is_file()
-            and match
+            match
             and int(match.group(1)) == int(season)
             and (episode is None or int(match.group(2)) == int(episode))
+            and file.is_file()
         ):
             try:
                 file.unlink()
