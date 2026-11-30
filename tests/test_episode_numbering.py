@@ -1205,3 +1205,53 @@ def test_syncplay_room_stays_the_same_with_old_and_new_numbering(
         assert password not in rooms[0]
     else:
         assert rooms[0] == "AniWorld-Example_S02E001"
+
+
+class _StatOnly:
+    def __init__(self, **stat):
+        self._stat = SimpleNamespace(**stat)
+
+    def stat(self):
+        return self._stat
+
+
+def test_a_remount_or_chown_keeps_the_signature():
+    same = {"st_ino": 7, "st_mtime_ns": 1_000, "st_size": 42}
+    before = _StatOnly(st_dev=1, st_ctime_ns=5, **same)
+    after = _StatOnly(st_dev=2, st_ctime_ns=9, **same)
+    assert numbering._file_signature(before) == numbering._file_signature(after)
+
+
+@pytest.mark.parametrize(
+    "change", [{"st_ino": 8}, {"st_mtime_ns": 2_000}, {"st_size": 43}]
+)
+def test_new_content_or_a_different_file_changes_the_signature(change):
+    stat = {"st_dev": 1, "st_ctime_ns": 5, "st_ino": 7, "st_mtime_ns": 1_000}
+    stat["st_size"] = 42
+    changed = {**stat, **change}
+    assert numbering._file_signature(_StatOnly(**stat)) != numbering._file_signature(
+        _StatOnly(**changed)
+    )
+
+
+def test_rows_from_the_older_signature_are_still_used(tmp_path, monkeypatch, video):
+    probe = _probe(monkeypatch, return_value=_tagged(SOURCE))
+    stat = video.stat()
+    legacy = f"99:{stat.st_ino}:123:{stat.st_mtime_ns}:{stat.st_size}"
+    numbering._sources.put(video, legacy, SOURCE)
+    _restart(monkeypatch, tmp_path)
+
+    assert episode_url_from_file(video) == SOURCE
+    assert probe.call_count == 0
+
+
+def test_an_older_row_for_another_file_is_ignored(tmp_path, monkeypatch, video):
+    other = SOURCE.replace("episode-1", "episode-2")
+    probe = _probe(monkeypatch, return_value=_tagged(other))
+    stat = video.stat()
+    legacy = f"99:{stat.st_ino + 1}:123:{stat.st_mtime_ns}:{stat.st_size}"
+    numbering._sources.put(video, legacy, SOURCE)
+    _restart(monkeypatch, tmp_path)
+
+    assert episode_url_from_file(video) == other
+    assert probe.call_count == 1

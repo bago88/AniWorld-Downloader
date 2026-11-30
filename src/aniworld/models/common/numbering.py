@@ -52,11 +52,24 @@ def episode_url_from_file(path):
 
 
 def _file_signature(path):
+    """What has to stay the same for a stored tag to still be valid.
+
+    The device number and ctime are left out on purpose: a NAS share or btrfs
+    subvolume gets a new device number on every mount, and a chown or chmod
+    bumps ctime, yet neither changes the tags inside the file. Rewriting the
+    tags changes the mtime, and a different file moved into place brings its
+    own inode.
+    """
     stat = path.stat()
-    return (
-        f"{stat.st_dev}:{stat.st_ino}:{stat.st_ctime_ns}:"
-        f"{stat.st_mtime_ns}:{stat.st_size}"
-    )
+    return f"{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def _same_signature(stored, signature):
+    """Also accept rows written before the device and ctime were dropped."""
+    if stored == signature:
+        return True
+    parts = stored.split(":")
+    return len(parts) == 5 and ":".join([parts[1], *parts[3:]]) == signature
 
 
 def _episode_source(path):
@@ -121,10 +134,13 @@ class _SourceStore:
 
     def get(self, path, signature):
         """The stored row, ``(url,)`` with url None for an untagged file, or None."""
-        return self._execute(
-            "SELECT url FROM sources_v2 WHERE path = ? AND signature = ?",
-            (os.fsencode(path), signature),
+        row = self._execute(
+            "SELECT signature, url FROM sources_v2 WHERE path = ?",
+            (os.fsencode(path),),
         )
+        if row is None or not _same_signature(row[0], signature):
+            return None
+        return (row[1],)
 
     def put(self, path, signature, url):
         self._execute(
