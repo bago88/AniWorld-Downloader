@@ -116,10 +116,12 @@
       }
     );
 
-    const rows = disk.locations.map((location, index) => {
+    // Empty locations (0 B, e.g. an unused default folder) only add noise to the legend
+    const rows = disk.locations.flatMap((location, index) => {
+      if (location.size === 0) return [];
       const value =
         location.size == null ? pending : sizeText(location.size, location.share || 0);
-      return legendRow(colours[index], locationLabel(location), value, location.path);
+      return [legendRow(colours[index], locationLabel(location), value, location.path)];
     });
     const other = disk.other == null ? pending : sizeText(disk.other, disk.other / total);
     rows.push(legendRow("var(--storage-other)", t("library.storage_other", "Other"), other));
@@ -169,7 +171,7 @@
     );
     document.querySelectorAll("[data-storage-path]").forEach((node) => {
       const location = byPath.get(node.dataset.storagePath);
-      if (!location || !location.exists) {
+      if (!location || !location.exists || location.size === 0) {
         node.textContent = "";
       } else if (location.size == null) {
         node.textContent = t("library.storage_pending", "calculating…");
