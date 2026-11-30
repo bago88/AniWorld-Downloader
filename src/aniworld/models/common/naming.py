@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from ...config import NAMING_TEMPLATE
+from ...config import NAMING_TEMPLATE, VIDEO_EXTENSIONS
 from .common import clean_title
 from .numbering import (
     downloaded_episode_owners,
@@ -83,6 +83,16 @@ def _numbered_variants(episode, number):
     )
 
 
+def _existing_video(path):
+    """The file at path, or the same episode saved with another video extension."""
+    if path.is_file():
+        return path
+    if not path.parent.is_dir():
+        return None
+    others = (path.with_suffix(extension) for extension in VIDEO_EXTENSIONS)
+    return next((other for other in others if other.is_file()), None)
+
+
 def existing_numbered_episode_path(episode):
     """Keep using existing downloads at their seasonal or legacy template paths."""
     seasonal = episode.season_episode_number
@@ -93,7 +103,11 @@ def existing_numbered_episode_path(episode):
         for number in dict.fromkeys((episode.episode_number, seasonal))
         for paths in _numbered_variants(episode, number)
     ]
-    existing = [entry for entry in candidates if entry[2].is_file()]
+    existing = [
+        (number, candidate_base, found)
+        for number, candidate_base, candidate in candidates
+        if (found := _existing_video(candidate))
+    ]
     if existing:
         episodes = season_episode_context(episode)
         numbers = {
@@ -105,7 +119,7 @@ def existing_numbered_episode_path(episode):
         for number in numbers:
             files = {path for _, path in _numbered_variants(episode, number)}
             have[episode.season.season_number, number] = [
-                file for file in files if file.is_file()
+                found for file in files if (found := _existing_video(file))
             ]
         owners = downloaded_episode_owners(episodes, have)
         for _, candidate_base, candidate in existing:
@@ -113,8 +127,9 @@ def existing_numbered_episode_path(episode):
                 return candidate_base, candidate
     # Literal folders could be shared across series, so numbering alone is unsafe.
     for candidate_base, candidate in legacy_numbered_episode_paths(episode):
-        if candidate.is_file() and episode_file_matches_source(candidate, episode.url):
-            return candidate_base, candidate
+        found = _existing_video(candidate)
+        if found and episode_file_matches_source(found, episode.url):
+            return candidate_base, found
     if any(number == preferred for number, _, _ in existing):
         raise ValueError(
             f"Episode path belongs to a different episode or could not be verified: {path}"

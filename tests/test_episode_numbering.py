@@ -276,6 +276,24 @@ def test_existing_seasonal_path_is_reused(
     assert "062" in episode._episode_path.name
 
 
+@pytest.mark.parametrize("existing,configured", [("mp4", "mkv"), ("mkv", "mp4")])
+@pytest.mark.usefixtures("untagged_downloads")
+def test_a_download_with_another_extension_is_reused(
+    model, tmp_path, monkeypatch, existing, configured
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        f"{{title}}/Season {{season}}/{{title}} S{{season}}E{{episode}}.{configured}",
+    )
+    old = tmp_path / "Example" / "Season 02" / f"Example S02E062.{existing}"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"existing")
+    episode = make_episode(model, tmp_path)
+    assert episode._episode_path == old
+    other = make_episode(model, tmp_path, number=2, title="Title [Episode 063]")
+    assert other._episode_path.suffix == f".{configured}"
+
+
 @pytest.mark.usefixtures("untagged_downloads")
 def test_current_path_wins_if_both_names_exist(model, tmp_path, monkeypatch):
     monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
