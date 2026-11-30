@@ -176,6 +176,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             "page_name": (request.endpoint or "").rsplit(".", 1)[-1],
             "library_enabled": settings_store.library_enabled(),
             "autosync_enabled": settings_store.autosync_enabled(),
+            "download_widget_enabled": settings_store.download_widget_enabled(),
             "github_url": "https://github.com/phoenixthrush/AniWorld-Downloader",
         }
 

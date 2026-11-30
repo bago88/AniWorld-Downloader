@@ -197,6 +197,11 @@ def show_all_languages():
     return _flag("ANIWORLD_SHOW_ALL_LANGUAGES")
 
 
+def download_widget_enabled():
+    """A floating card with the running download's progress on every page."""
+    return _flag("ANIWORLD_DOWNLOAD_WIDGET")
+
+
 def default_language():
     language = os.environ.get("ANIWORLD_LANGUAGE", "German Dub")
     return language if language in LANG_LABELS.values() else "German Dub"
@@ -462,6 +467,7 @@ def read_settings():
         "season_episode_numbers": _flag("ANIWORLD_SEASON_EPISODE_NUMBERS"),
         "show_all_languages": show_all_languages(),
         "smooth_bandwidth": _flag("ANIWORLD_SMOOTH_BANDWIDTH"),
+        "download_widget": download_widget_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
         "enable_library": library_enabled(),
         "enable_autosync": autosync_enabled(),
@@ -502,6 +508,7 @@ _BOOL_SETTINGS = {
     "season_episode_numbers": "ANIWORLD_SEASON_EPISODE_NUMBERS",
     "show_all_languages": "ANIWORLD_SHOW_ALL_LANGUAGES",
     "smooth_bandwidth": "ANIWORLD_SMOOTH_BANDWIDTH",
+    "download_widget": "ANIWORLD_DOWNLOAD_WIDGET",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
     "autosync_new_only": "ANIWORLD_AUTOSYNC_NEW_ONLY",
@@ -658,6 +665,7 @@ def _env_sections():
             [
                 ("ANIWORLD_DOWNLOAD_PATH", str(paths.default_download_path())),
                 ("ANIWORLD_UI_LANGUAGE", ui_language()),
+                ("ANIWORLD_DOWNLOAD_WIDGET", _one_or_zero(download_widget_enabled())),
             ],
         ),
         (

@@ -110,6 +110,13 @@
       "queue.status.cancelled": "Abgebrochen",
       "queue.status.stopping": "Stoppt nach dieser Episode",
       "queue.status.partly_failed": "Fertig, {failed} von {total} fehlgeschlagen",
+      "widget.title": "Download",
+      "widget.downloading": "Lädt herunter...",
+      "widget.more": "+{n} weitere",
+      "widget.open_queue": "Warteschlange öffnen",
+      "widget.hide": "Ausblenden",
+      "widget.collapse": "Einklappen",
+      "widget.expand": "Ausklappen",
       "queue.force_cancel": "Sofort abbrechen",
       "queue.took": "hat {time} gedauert",
       "queue.active_for": "läuft seit {time}",
@@ -184,6 +191,9 @@
       "settings.smooth_bandwidth": "Gleichmäßige Anzeige der Download-Geschwindigkeit",
       "settings.smooth_bandwidth_hint":
         "Zeigt den Durchschnitt der letzten 10 Sekunden statt des Live-Werts. HLS-Downloads kommen in Segmenten von mehreren MB an, deshalb springt der Live-Wert ständig. Das ändert nur die Anzeige, nicht den Download, und gilt ab dem nächsten Download.",
+      "settings.download_widget": "Download-Fortschritt auf jeder Seite zeigen",
+      "settings.download_widget_hint":
+        "Eine kleine Karte in der Ecke zeigt den laufenden Download, während du weitersuchst. Ein Klick öffnet die Warteschlange.",
       "settings.enable_htv_hint": "Erwachsenen-Animation. Standardmäßig aus.",
       "settings.enable_hentaitv_hint":
         "Erwachsenen-Animation mit englischen Untertiteln. Standardmäßig aus.",

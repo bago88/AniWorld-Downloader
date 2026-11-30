@@ -48,3 +48,38 @@ def test_home_offers_every_language_when_asked(client, monkeypatch):
     assert settings["SHOW_ALL_LANGUAGES"] is True
     # The page still has to drop English Sub itself, the probe no longer does
     assert settings["ENGLISH_SUB_DISABLED"] is True
+
+
+def test_download_widget_is_off_by_default(client):
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="downloadWidget"' not in html
+    assert "download-widget.js" not in html
+
+
+@pytest.mark.parametrize("page", ["/", "/library", "/settings"])
+def test_download_widget_is_on_every_page_when_enabled(client, monkeypatch, page):
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_WIDGET", "1")
+    html = client.get(page).get_data(as_text=True)
+    assert 'id="downloadWidget"' in html
+    # queue-badge.js looks for the widget as it starts, so it has to load first
+    assert html.index("download-widget.js") < html.index("queue-badge.js")
+
+
+def test_download_widget_stays_off_the_queue_page(client, monkeypatch):
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_WIDGET", "1")
+    html = client.get("/queue").get_data(as_text=True)
+    assert 'id="downloadWidget"' not in html
+    assert "download-widget.js" not in html
+
+
+def test_download_widget_toggle_survives_the_settings_api(client):
+    assert (
+        client.put("/api/settings", json={"download_widget": True}).status_code == 200
+    )
+    assert client.get("/api/settings").get_json()["download_widget"] is True
+    assert 'id="downloadWidget"' in client.get("/").get_data(as_text=True)
+    exported = client.get("/api/settings/env").get_data(as_text=True)
+    assert "ANIWORLD_DOWNLOAD_WIDGET=1" in exported
+
+    client.put("/api/settings", json={"download_widget": False})
+    assert 'id="downloadWidget"' not in client.get("/").get_data(as_text=True)
