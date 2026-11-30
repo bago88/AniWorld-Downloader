@@ -79,6 +79,11 @@ def library_enabled():
     return _flag("ANIWORLD_ENABLE_LIBRARY", "1")
 
 
+def library_storage_enabled():
+    """Show free and used space of the download disks on the Library page."""
+    return _flag("ANIWORLD_LIBRARY_STORAGE")
+
+
 def autosync_enabled():
     return _flag("ANIWORLD_ENABLE_AUTOSYNC")
 
@@ -470,6 +475,7 @@ def read_settings():
         "download_widget": download_widget_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
         "enable_library": library_enabled(),
+        "library_storage": library_storage_enabled(),
         "enable_autosync": autosync_enabled(),
         "autosync_new_only": autosync_new_only(),
         "autosync_mode": autosync_mode(),
@@ -510,6 +516,7 @@ _BOOL_SETTINGS = {
     "smooth_bandwidth": "ANIWORLD_SMOOTH_BANDWIDTH",
     "download_widget": "ANIWORLD_DOWNLOAD_WIDGET",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
+    "library_storage": "ANIWORLD_LIBRARY_STORAGE",
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
     "autosync_new_only": "ANIWORLD_AUTOSYNC_NEW_ONLY",
     "movie_folder": "ANIWORLD_MOVIE_FOLDER",
@@ -720,6 +727,10 @@ def _env_sections():
             "Library and Auto-Sync",
             [
                 ("ANIWORLD_ENABLE_LIBRARY", _one_or_zero(library_enabled())),
+                (
+                    "ANIWORLD_LIBRARY_STORAGE",
+                    _one_or_zero(library_storage_enabled()),
+                ),
                 ("ANIWORLD_ENABLE_AUTOSYNC", _one_or_zero(autosync_enabled())),
                 ("ANIWORLD_AUTOSYNC_NEW_ONLY", _one_or_zero(autosync_new_only())),
                 ("ANIWORLD_AUTOSYNC_MODE", autosync_mode()),

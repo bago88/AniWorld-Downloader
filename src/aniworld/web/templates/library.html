@@ -11,10 +11,20 @@
   <p class="page-hint" data-i18n="library.hint">
     Each folder's series/movie type is read up front; episode files still only load when you open a title.
   </p>
+  {% if library_storage %}
+  <section class="storage-card" id="libraryStorage" aria-labelledby="libraryStorageTitle">
+    <h2 id="libraryStorageTitle" data-i18n="library.storage">Library Storage</h2>
+    <div class="storage-disks" id="storageDisks"></div>
+    <p class="hint" id="storageUnavailable" hidden></p>
+  </section>
+  {% endif %}
   <div id="libraryTree" class="library-tree"></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='library.js') }}?v={{ app_version }}"></script>
+{% if library_storage %}
+<script src="{{ url_for('static', filename='library-storage.js') }}?v={{ app_version }}"></script>
+{% endif %}
 {% endblock %}

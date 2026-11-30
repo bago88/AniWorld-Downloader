@@ -27,6 +27,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["enable_burningseries"] is False
     assert settings["enable_kinox"] is False
     assert settings["enable_library"] is True, "the library is on unless turned off"
+    assert settings["library_storage"] is False
     assert settings["enable_autosync"] is False
     assert settings["movie_folder"] is True
     assert settings["parallel_hls"] is False
@@ -66,6 +67,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("enable_burningseries", "ANIWORLD_ENABLE_BURNINGSERIES"),
         ("enable_kinox", "ANIWORLD_ENABLE_KINOX"),
         ("enable_library", "ANIWORLD_ENABLE_LIBRARY"),
+        ("library_storage", "ANIWORLD_LIBRARY_STORAGE"),
         ("enable_autosync", "ANIWORLD_ENABLE_AUTOSYNC"),
         ("enable_aniworld", "ANIWORLD_ENABLE_ANIWORLD"),
         ("enable_sto", "ANIWORLD_ENABLE_STO"),

@@ -13,6 +13,7 @@ from . import (
     api_media,
     api_queue,
     api_settings,
+    api_storage,
     pages,
 )
 
@@ -58,6 +59,7 @@ def register_blueprints(app):
         api_queue,
         api_settings,
         api_library,
+        api_storage,
         api_autosync,
         api_keys,
     ):

@@ -15,7 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from ..logger import get_logger
 from ..models.common.common import progress_for_queue_item
 from ..providers import normalize_url, resolve_provider
-from . import db, paths, webhook
+from . import db, paths, storage, webhook
 from .media import mangafire_format
 
 logger = get_logger(__name__)
@@ -185,6 +185,38 @@ def _captcha_hint(provider, error):
     return None
 
 
+def _disk_full_error(item):
+    """Why the item's disk is too full to start on, or None when it is fine.
+
+    Only checked with the storage card switched on, which is what makes the
+    user aware of the disks in the first place.
+    """
+    # settings_store imports this module for the parallel episode limits
+    from .settings_store import library_storage_enabled
+
+    if not library_storage_enabled():
+        return None
+    target = paths.base_for(item.get("custom_path_id"))
+    free = storage.free_bytes(target)
+    if free is None or free >= storage.MIN_FREE_TO_START:
+        return None
+    return (
+        f"Not enough free space on {target}: {free / 1024**2:.0f} MB left, "
+        f"at least {storage.MIN_FREE_TO_START / 1024**3:.0f} GB needed to start"
+    )
+
+
+def _refused_for_disk_space(item):
+    """Fail an item that would fill its disk; returns whether it was refused."""
+    disk_full = _disk_full_error(item)
+    if not disk_full:
+        return False
+    logger.error("Queue item %s not started: %s", item["id"], disk_full)
+    db.update_queue_errors(item["id"], [{"url": "", "error": disk_full}])
+    db.set_queue_status(item["id"], "failed")
+    return True
+
+
 # What _download_entry returns for an episode a force cancel stopped part way
 STOPPED = "stopped"
 
@@ -283,6 +315,9 @@ def _process(item):
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = _ItemErrors(item)
+
+    if _refused_for_disk_space(item):
+        return "failed"
 
     for index, entry in enumerate(entries):
         errors.record(*_download_entry(queue_id, index, entry, item, selected_path))
@@ -411,6 +446,8 @@ class _EpisodeScheduler:
         if not item:
             return False
         db.set_queue_status(item["id"], "running")
+        if _refused_for_disk_space(item):
+            return True
         try:
             self.jobs.append(_Job(item))
         except Exception:
