@@ -813,7 +813,7 @@ def test_parallel_hls_force_cancel_skips_waiting_segments(monkeypatch, tmp_path)
         + "#EXT-X-ENDLIST\n"
     )
 
-    def fetch(url, headers):
+    def fetch(url, headers, stop=None):
         name = url.rsplit("/", 1)[-1]
         started.append(name)
         if name in {"0.ts", "1.ts"}:
