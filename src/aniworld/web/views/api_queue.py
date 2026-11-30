@@ -64,7 +64,10 @@ def start_download():
         provider=provider,
         username=current_username(),
         custom_path_id=data.get("custom_path_id"),
+        reject_duplicate=True,
     )
+    if queue_id is None:
+        return jsonify({"error": "This download is already in the queue"}), 409
     worker.ensure_started()
     return jsonify({"queue_id": queue_id})
 

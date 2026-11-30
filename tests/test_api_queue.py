@@ -69,6 +69,39 @@ def test_defaults_are_filled_in(client):
     assert item["source"] == "manual"
 
 
+def test_the_same_download_twice_is_refused(client):
+    job = {"episodes": ["x", "y"], "series_url": "https://aniworld.to/anime/stream/a"}
+    assert client.post("/api/download", json=job).status_code == 200
+
+    response = client.post("/api/download", json=job)
+    assert response.status_code == 409
+    assert "already" in response.get_json()["error"]
+    assert len(db.get_queue()) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"episodes": ["x"]},
+        {"language": "English Sub"},
+        {"custom_path_id": 7},
+        {"series_url": "https://aniworld.to/anime/stream/b"},
+    ],
+)
+def test_a_different_download_is_not_a_duplicate(client, change):
+    job = {"episodes": ["x", "y"], "series_url": "https://aniworld.to/anime/stream/a"}
+    client.post("/api/download", json=job)
+    assert client.post("/api/download", json={**job, **change}).status_code == 200
+    assert len(db.get_queue()) == 2
+
+
+def test_a_finished_download_can_be_queued_again(client):
+    job = {"episodes": ["x"]}
+    first = client.post("/api/download", json=job).get_json()["queue_id"]
+    db.set_queue_status(first, "completed")
+    assert client.post("/api/download", json=job).status_code == 200
+
+
 def test_an_empty_episode_list_is_refused(client):
     response = client.post("/api/download", json={"episodes": []})
     assert response.status_code == 400

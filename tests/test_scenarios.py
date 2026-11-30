@@ -48,8 +48,15 @@ def test_queueing_the_same_series_twice_is_allowed_but_visible(client, queue_ite
     client.post("/api/download", json={"episodes": ["ep1"], "series_url": url})
     assert db.is_series_queued_or_running(url) is True
 
-    client.post("/api/download", json={"episodes": ["ep1"], "series_url": url})
+    client.post("/api/download", json={"episodes": ["ep2"], "series_url": url})
     assert len(db.get_queue()) == 2
+
+
+def test_queueing_the_very_same_episodes_again_is_refused(client):
+    job = {"episodes": ["ep1"], "series_url": "https://aniworld.to/anime/stream/naruto"}
+    client.post("/api/download", json=job)
+    assert client.post("/api/download", json=job).status_code == 409
+    assert len(db.get_queue()) == 1
 
 
 def test_a_finished_download_no_longer_blocks_the_series(client):

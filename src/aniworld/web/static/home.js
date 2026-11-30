@@ -872,10 +872,25 @@
   }
 
   async function startDownload(all) {
+    // Loading every season can take a while; a second click meanwhile would queue it twice
+    downloadAllBtn.disabled = true;
+    downloadSelectedBtn.disabled = true;
+    try {
+      await queueDownload(all);
+    } finally {
+      downloadAllBtn.disabled = false;
+      downloadSelectedBtn.disabled = false;
+    }
+  }
+
+  async function queueDownload(all) {
     if (all) {
       episodeSpinner.classList.add("active");
-      await loadAllSeasons();
-      episodeSpinner.classList.remove("active");
+      try {
+        await loadAllSeasons();
+      } finally {
+        episodeSpinner.classList.remove("active");
+      }
     }
 
     const episodes = collectEpisodes(all);
@@ -900,17 +915,12 @@
     if (manga) body.mangafire_format = el("mangaFireFormat").value;
     if (customPathSelect.value) body.custom_path_id = Number(customPathSelect.value);
 
-    downloadAllBtn.disabled = true;
-    downloadSelectedBtn.disabled = true;
     try {
       await apiSend("/api/download", "POST", body);
       showToast(t("index.queued", "Added to download queue"));
       if (window.refreshQueue) window.refreshQueue();
     } catch (error) {
       showToast(error.message);
-    } finally {
-      downloadAllBtn.disabled = false;
-      downloadSelectedBtn.disabled = false;
     }
   }
 

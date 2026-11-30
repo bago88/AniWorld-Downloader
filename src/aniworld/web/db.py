@@ -448,8 +448,25 @@ def add_to_queue(
     custom_path_id=None,
     source="manual",
     discord_user_id=None,
+    reject_duplicate=False,
 ):
+    """Queue a job and return its id.
+
+    With reject_duplicate, returns None instead when the very same job is still
+    waiting or running. The check and the insert share one write lock, so two
+    requests racing each other cannot both get through.
+    """
     with session() as conn:
+        if reject_duplicate:
+            conn.execute("BEGIN IMMEDIATE")
+            duplicate = conn.execute(
+                "SELECT 1 FROM download_queue WHERE series_url = ? AND episodes = ? "
+                "AND language = ? AND custom_path_id IS ? "
+                "AND status IN ('queued','running')",
+                (series_url, json.dumps(episodes), language, custom_path_id),
+            ).fetchone()
+            if duplicate:
+                return None
         cur = conn.execute(
             "INSERT INTO download_queue "
             "(title, series_url, episodes, total_episodes, language, provider, username, "
