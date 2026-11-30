@@ -31,7 +31,7 @@ def parallel(monkeypatch):
     def use(on_download):
         started = []
 
-        def build(url, extra, item, selected_path):
+        def build(url, extra, item, selected_path, shared=None):
             started.append(url)
             return None, FakeEpisode(url, on_download)
 
@@ -493,7 +493,7 @@ def test_the_sequential_worker_is_unchanged_when_disabled(queue_item, monkeypatc
     monkeypatch.setattr(
         worker,
         "_build_episode",
-        lambda url, extra, item, path: (None, FakeEpisode(url, download)),
+        lambda url, extra, item, path, shared=None: (None, FakeEpisode(url, download)),
     )
     worker._process(db.get_queue_item(queue_id))
     assert order == urls(3)
@@ -519,7 +519,7 @@ def test_download_progress_is_reported_per_item(queue_item, gated, monkeypatch):
     monkeypatch.setattr(
         worker,
         "_build_episode",
-        lambda url, extra, item, path: (None, FakeEpisode(url, download)),
+        lambda url, extra, item, path, shared=None: (None, FakeEpisode(url, download)),
     )
     thread.start()
     gates.take_started(2)
@@ -603,3 +603,24 @@ def test_the_number_of_episodes_at_once_is_configurable(
     else:
         monkeypatch.setenv("ANIWORLD_PARALLEL_EPISODES", configured)
     assert worker._parallel_episodes() == expected
+
+
+def test_episodes_of_one_item_share_its_series_pages(queue_item, parallel, monkeypatch):
+    parallel(lambda url: None)
+    first = queue_item("First", episodes=urls(3, "first"))
+    second = queue_item("Second", episodes=urls(2, "second"))
+    shared_of = {}
+
+    def build(url, extra, item, selected_path, shared=None):
+        shared_of[url] = shared
+        return None, FakeEpisode(url, lambda url: None)
+
+    monkeypatch.setattr(worker, "_build_episode", build)
+    worker._run_in_parallel()
+
+    assert {id(shared_of[url]) for url in urls(3, "first")} == {
+        id(shared_of["https://first/ep1"])
+    }
+    assert shared_of["https://second/ep1"] is shared_of["https://second/ep2"]
+    assert shared_of["https://first/ep1"] is not shared_of["https://second/ep1"]
+    assert status(first) == status(second) == "completed"

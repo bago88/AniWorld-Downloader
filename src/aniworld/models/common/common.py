@@ -299,6 +299,30 @@ def check_downloaded(episode_path):
     return result
 
 
+class _DownloadCheck:
+    """Probe the target file once and again only after it changed on disk.
+
+    A failed attempt leaves the file alone, so retries and provider fallbacks
+    reuse the first ffprobe instead of running it once per try.
+    """
+
+    def __init__(self):
+        self._key = None
+        self._result = None
+
+    def __call__(self, episode_path):
+        path = Path(episode_path).expanduser()
+        try:
+            stat = path.stat()
+            key = (path, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            key = (path, None)
+        if key != self._key:
+            self._result = check_downloaded(path)
+            self._key = key
+        return self._result
+
+
 class ProviderData:
     """
     Container for provider URLs grouped by language settings.
@@ -1672,6 +1696,7 @@ def _download(self, series_folder):
     provider_errors = {}
     _prepare_resolution_naming(self)
     episode_metadata = {}
+    downloaded = _DownloadCheck()
     if hasattr(self, "season_episode_number"):
         episode_metadata["metadata"] = f"comment={EPISODE_URL_PREFIX}{self.url}"
 
@@ -1696,7 +1721,7 @@ def _download(self, series_folder):
                 _reset_provider_resolution_cache(self)
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
                 series_folder.hold()
-                check = check_downloaded(self._episode_path)
+                check = downloaded(self._episode_path)
                 input_kwargs = {
                     "reconnect": 1,
                     "reconnect_streamed": 1,

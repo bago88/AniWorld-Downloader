@@ -260,7 +260,7 @@ def _title_folders(base, title):
     except OSError:
         return
     for entry in entries:
-        if entry.is_dir() and folder_matches_title(entry.name, title):
+        if folder_matches_title(entry.name, title) and entry.is_dir():
             yield entry
 
 
@@ -274,19 +274,20 @@ def episode_files_in_folder(folder):
 
     found = {}
     for file in folder.rglob("*"):
+        match = EPISODE_RE.search(file.name)
+        if (
+            not match
+            or is_partial_download(file)
+            or file.suffix.lower() not in VIDEO_EXTENSIONS
+        ):
+            continue
         try:
-            if (
-                not file.is_file()
-                or is_partial_download(file)
-                or file.suffix.lower() not in VIDEO_EXTENSIONS
-            ):
+            if not file.is_file():
                 continue
         except OSError:
             continue
-        match = EPISODE_RE.search(file.name)
-        if match:
-            key = int(match.group(1)), int(match.group(2))
-            found.setdefault(key, []).append(file)
+        key = int(match.group(1)), int(match.group(2))
+        found.setdefault(key, []).append(file)
     return found
 
 

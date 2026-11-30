@@ -1352,3 +1352,97 @@ def test_a_series_folder_that_is_gone_falls_back_to_the_template(
     renamed_away = tmp_path / "Example (2015-2020)"
     episode = make_episode(model, tmp_path, series_folder=renamed_away)
     assert episode._episode_path.parent.parent == tmp_path / "Example (2024)"
+
+
+class _StatOnly:
+    def __init__(self, **stat):
+        self._stat = SimpleNamespace(**stat)
+
+    def stat(self):
+        return self._stat
+
+
+def test_a_remount_or_chown_keeps_the_signature():
+    same = {"st_ino": 7, "st_mtime_ns": 1_000, "st_size": 42}
+    before = _StatOnly(st_dev=1, st_ctime_ns=5, **same)
+    after = _StatOnly(st_dev=2, st_ctime_ns=9, **same)
+    assert numbering._file_signature(before) == numbering._file_signature(after)
+
+
+@pytest.mark.parametrize(
+    "change", [{"st_ino": 8}, {"st_mtime_ns": 2_000}, {"st_size": 43}]
+)
+def test_new_content_or_a_different_file_changes_the_signature(change):
+    stat = {"st_dev": 1, "st_ctime_ns": 5, "st_ino": 7, "st_mtime_ns": 1_000}
+    stat["st_size"] = 42
+    changed = {**stat, **change}
+    assert numbering._file_signature(_StatOnly(**stat)) != numbering._file_signature(
+        _StatOnly(**changed)
+    )
+
+
+def test_rows_from_the_older_signature_are_still_used(tmp_path, monkeypatch, video):
+    probe = _probe(monkeypatch, return_value=_tagged(SOURCE))
+    stat = video.stat()
+    legacy = f"99:{stat.st_ino}:123:{stat.st_mtime_ns}:{stat.st_size}"
+    numbering._sources.put(video, legacy, SOURCE)
+    _restart(monkeypatch, tmp_path)
+
+    assert episode_url_from_file(video) == SOURCE
+    assert probe.call_count == 0
+
+
+def test_an_older_row_for_another_file_is_ignored(tmp_path, monkeypatch, video):
+    other = SOURCE.replace("episode-1", "episode-2")
+    probe = _probe(monkeypatch, return_value=_tagged(other))
+    stat = video.stat()
+    legacy = f"99:{stat.st_ino + 1}:123:{stat.st_mtime_ns}:{stat.st_size}"
+    numbering._sources.put(video, legacy, SOURCE)
+    _restart(monkeypatch, tmp_path)
+
+    assert episode_url_from_file(video) == other
+    assert probe.call_count == 1
+
+
+@pytest.mark.usefixtures("untagged_downloads")
+def test_retries_and_fallbacks_probe_the_existing_file_once(
+    model, tmp_path, monkeypatch, download_platform
+):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
+    (tmp_path / "Example S02E001.mkv").touch()
+    episode = make_episode(model, tmp_path)
+    monkeypatch.setattr(
+        type(episode), "provider_attempt_order", lambda self: ("VOE", "Filemoon")
+    )
+    monkeypatch.setattr(common, "_set_selected_provider", lambda *args: None)
+    monkeypatch.setattr(common, "_reset_provider_resolution_cache", lambda self: None)
+    monkeypatch.setattr(common, "_wait_before_retry", lambda seconds: True)
+    monkeypatch.setattr(
+        type(episode),
+        "stream_url",
+        property(Mock(side_effect=RuntimeError("hoster down"))),
+    )
+    check = Mock(
+        return_value={"exists": True, "audio_langs": set(), "video_langs": {"und"}}
+    )
+    monkeypatch.setattr(common, "check_downloaded", check)
+
+    with pytest.raises(RuntimeError, match="hoster down"):
+        episode.download()
+    assert check.call_count == 1
+
+
+def test_the_download_check_probes_again_once_the_file_changes(tmp_path, monkeypatch):
+    file = tmp_path / "episode.mkv"
+    check = Mock(side_effect=lambda path: {"exists": path.exists()})
+    monkeypatch.setattr(common, "check_downloaded", check)
+    downloaded = common._DownloadCheck()
+
+    assert downloaded(file) == {"exists": False}
+    assert downloaded(file) == {"exists": False}
+    file.write_bytes(b"audio")
+    assert downloaded(file) == {"exists": True}
+    assert downloaded(file) == {"exists": True}
+    file.write_bytes(b"audio and video")
+    downloaded(file)
+    assert check.call_count == 3

@@ -1,5 +1,6 @@
 """Poster handling, site keys and detecting what is already downloaded."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -307,3 +308,47 @@ def test_hiding_a_tab_leaves_its_neighbours_alone(client):
         "mangafire_trending",
     ):
         assert f'data-row="{row}"' in body, row
+
+
+@pytest.fixture
+def stat_calls(monkeypatch):
+    """Names whose is_dir()/is_file() was asked, each one a stat on a NAS."""
+    asked = []
+    real_is_dir, real_is_file = Path.is_dir, Path.is_file
+
+    def is_dir(self, *args, **kwargs):
+        asked.append(self.name)
+        return real_is_dir(self, *args, **kwargs)
+
+    def is_file(self, *args, **kwargs):
+        asked.append(self.name)
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr(Path, "is_file", is_file)
+    return asked
+
+
+def test_only_folders_named_like_the_title_are_stat_ed(tmp_path, stat_calls):
+    for name in ("Naruto (2002)", "Bleach", "One Piece", "Naruto Shippuden"):
+        (tmp_path / name).mkdir()
+
+    found = list(media._title_folders(tmp_path, "Naruto"))
+
+    assert [folder.name for folder in found] == ["Naruto (2002)"]
+    assert "Bleach" not in stat_calls
+    assert "Naruto Shippuden" not in stat_calls
+
+
+def test_only_episode_videos_are_stat_ed(tmp_path, stat_calls):
+    season = tmp_path / "Season 01"
+    season.mkdir()
+    (season / "Naruto S01E01.mkv").write_bytes(b"x")
+    for name in ("poster.jpg", "Naruto S01E01.nfo", "notes.txt", "Extra.mkv"):
+        (season / name).write_bytes(b"x")
+
+    found = media.episode_files_in_folder(tmp_path)
+
+    assert list(found) == [(1, 1)]
+    files = [name for name in stat_calls if "." in name]
+    assert files == ["Naruto S01E01.mkv"]

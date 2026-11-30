@@ -1,6 +1,7 @@
 """Library browsing and deleting, including the traversal guards."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -495,6 +496,60 @@ def test_an_empty_folder_falls_back_to_series(downloads):
     assert titles == [{"folder": "Empty Show", "categories": ["series"]}]
 
 
+def test_classification_stops_once_both_kinds_are_found(downloads, monkeypatch):
+    folder = downloads / "Naruto"
+    for season in (1, 2, 3):
+        (folder / f"Season {season}").mkdir(parents=True)
+    (folder / "Naruto S01E001.mkv").write_bytes(b"x")
+    (folder / "Naruto The Movie.mkv").write_bytes(b"x")
+    listed = []
+    real_scandir = os.scandir
+
+    def counting_scandir(path):
+        listed.append(path)
+        return real_scandir(path)
+
+    monkeypatch.setattr(library.os, "scandir", counting_scandir)
+
+    assert library.classify_title(folder) == (True, True)
+    assert listed == [folder], "the season folders are never opened"
+
+
+def test_classification_finds_episodes_in_season_folders(episode_file, downloads):
+    episode_file("Naruto", 1, 1)
+    assert library.classify_title(downloads / "Naruto") == (True, False)
+
+
+def test_classification_does_not_dig_below_the_depth_limit(downloads):
+    deep = downloads / "Odd" / "a" / "b" / "c" / "d"
+    deep.mkdir(parents=True)
+    (deep / "Hidden Film.mkv").write_bytes(b"x")
+    (deep.parent / "Odd S01E01.mkv").write_bytes(b"x")
+
+    assert library.classify_title(downloads / "Odd") == (True, False)
+
+
+def test_classification_ignores_folders_named_like_episodes(downloads):
+    (downloads / "Odd" / "Odd S01E01").mkdir(parents=True)
+    assert library.classify_title(downloads / "Odd") == (False, False)
+
+
+def test_an_unreadable_title_folder_is_not_an_error(downloads):
+    assert library.classify_title(downloads / "missing") == (False, False)
+
+
+def test_the_library_scan_logs_its_duration(episode_file, caplog):
+    episode_file("Naruto", 1, 1)
+    episode_file("Bleach", 1, 1)
+    with caplog.at_level("INFO", logger=library.logger.name):
+        library.list_titles_with_meta()
+    message = next(
+        r.getMessage() for r in caplog.records if "Library scan" in r.message
+    )
+    assert message.startswith("Library scan: 2 titles in ")
+    assert message.endswith(" s")
+
+
 # ---------------------------------------------------------------------------
 # Temp-file infix handling
 # ---------------------------------------------------------------------------
@@ -504,3 +559,24 @@ def test_a_temp_episode_with_the_marker_mid_name_is_not_shown(downloads):
     (folder / "Naruto S01E001.temp_full.mkv").write_bytes(b"x")
     result = library.read_title("Naruto")
     assert result["seasons"] == {}
+
+
+def test_reading_a_title_only_stats_files_that_can_be_listed(downloads, monkeypatch):
+    season = downloads / "Naruto" / "Season 1"
+    season.mkdir(parents=True)
+    (season / "Naruto S01E001.mkv").write_bytes(b"x")
+    (season / "folder.jpg").write_bytes(b"x")
+    (season / "notes.txt").write_bytes(b"x")
+    asked = []
+    real_is_file = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        asked.append(self.name)
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+    library.read_title("Naruto")
+
+    assert "folder.jpg" not in asked
+    assert "notes.txt" not in asked

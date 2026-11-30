@@ -270,6 +270,7 @@ def seasons():
                 }
             )
 
+        started = time.monotonic()
         found = provider.series_cls(url=url)
         # burning-series has no per-season count on the series page, reading it
         # here would fetch every season up front. The count fills in when a
@@ -287,23 +288,25 @@ def seasons():
         if season_pages:
             _load_season_pages(listed)
             complete = media.complete_seasons(found, listed)
-        return jsonify(
+        result = [
             {
-                "seasons": [
-                    {
-                        "url": season.url,
-                        "season_number": season.season_number,
-                        "episode_count": None if defer_counts else season.episode_count,
-                        "are_movies": getattr(season, "are_movies", False),
-                        "chapter_type": getattr(season, "chapter_type", ""),
-                        "is_volume": getattr(season, "is_volume", False),
-                        "downloaded": season.url in complete,
-                        "languages": _season_languages(season) if season_pages else [],
-                    }
-                    for season in listed
-                ]
+                "url": season.url,
+                "season_number": season.season_number,
+                "episode_count": None if defer_counts else season.episode_count,
+                "are_movies": getattr(season, "are_movies", False),
+                "chapter_type": getattr(season, "chapter_type", ""),
+                "is_volume": getattr(season, "is_volume", False),
+                "downloaded": season.url in complete,
+                "languages": _season_languages(season) if season_pages else [],
             }
+            for season in listed
+        ]
+        logger.info(
+            "Season page load: %d pages in %.2f s",
+            0 if defer_counts else len(result),
+            time.monotonic() - started,
         )
+        return jsonify({"seasons": result})
     except Exception as exc:
         if provider is not None and provider.name == "HanimeTV":
             logger.warning("Hanime seasons fallback for %s: %s", url, exc)
@@ -424,6 +427,7 @@ def _resolve_series(provider, url, series_url):
 
 
 def _season_episodes(provider, url, series_url):
+    started = time.monotonic()
     found = _resolve_series(provider, url, series_url)
 
     if provider.name == "HanimeTV":
@@ -493,6 +497,9 @@ def _season_episodes(provider, url, series_url):
                 "page_count": 0,
             }
         )
+    logger.info(
+        "Episode list: %d episodes in %.2f s", len(results), time.monotonic() - started
+    )
     return results
 
 

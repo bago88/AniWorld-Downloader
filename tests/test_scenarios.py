@@ -17,7 +17,7 @@ def fake_download(monkeypatch):
     """Run a queued item to completion, writing the files it claims to fetch."""
 
     def run(queue_id, files=(), behaviour=None):
-        def build(url, extra, item, selected_path):
+        def build(url, extra, item, selected_path, shared=None):
             base = paths.expand(selected_path) if selected_path else None
 
             class Episode:

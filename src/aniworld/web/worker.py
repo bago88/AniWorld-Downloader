@@ -137,28 +137,72 @@ def _episode_request(entry):
     return url, extra
 
 
-def _build_episode(url, extra, item, selected_path):
+# How each site derives the series and season page from an episode URL,
+# the same way its episode class does when it is left to load them itself.
+_CONTEXT_URLS = {
+    "AniWorld": lambda url: (url.rsplit("/", 2)[0], url.rsplit("/", 1)[0]),
+    "SerienStream": lambda url: (
+        url.rsplit("/staffel-", 1)[0],
+        url.rsplit("/episode-", 1)[0],
+    ),
+}
+
+
+_shared_lock = threading.Lock()
+
+
+def _one_per_url(shared, cls, url, **kwargs):
+    """One lazily loaded page object per URL for the whole queue item.
+
+    Parallel episodes of one item ask at the same time, so they must not each
+    get their own copy.
+    """
+    key = (cls, url)
+    with _shared_lock:
+        if key not in shared:
+            shared[key] = cls(url=url, **kwargs)
+        return shared[key]
+
+
+def _series_context(provider, url, shared):
+    """Series and season every episode of one queue item reuses.
+
+    Without this, each episode fetched the series page again and could land in
+    a different folder if the site changed the year or IMDb id mid batch.
+    """
+    split = _CONTEXT_URLS.get(provider.name)
+    if split is None:
+        return {}
+    series_url, season_url = split(url)
+    try:
+        series = _one_per_url(shared, provider.series_cls, series_url)
+        season = _one_per_url(shared, provider.season_cls, season_url, series=series)
+    except ValueError:
+        return {}
+    return {"series": series, "season": season}
+
+
+def _build_episode(url, extra, item, selected_path, shared=None):
+    shared = {} if shared is None else shared
     url = normalize_url(url)
     provider = resolve_provider(url)
     kwargs = {
         "url": url,
         "selected_language": item["language"],
         "selected_provider": item["provider"],
+        **_series_context(provider, url, shared),
     }
 
-    series = None
     if provider.name == "MangaFire":
         series_url = extra.get("_series_url") or url.rstrip("/").rsplit("/", 2)[0]
-        series_url = normalize_url(series_url)
         try:
-            series = provider.series_cls(url=series_url)
+            kwargs["series"] = _one_per_url(
+                shared, provider.series_cls, normalize_url(series_url)
+            )
         except Exception:
-            series = None
+            pass
         kwargs["format"] = extra.get("_format") or mangafire_format()
 
-    # MegaKino episodes build their own series context internally
-    if series is not None and provider.name != "MegaKino":
-        kwargs["series"] = series
     if "selected_pages" in extra:
         kwargs["selected_pages"] = extra["selected_pages"]
     if selected_path:
@@ -221,11 +265,13 @@ def _refused_for_disk_space(item):
 STOPPED = "stopped"
 
 
-def _download_entry(queue_id, progress, entry, item, selected_path):
+def _download_entry(queue_id, progress, entry, item, selected_path, shared=None):
     """Download one queued episode.
 
-    Returns (url, outcome): outcome is None once the episode is on disk,
-    STOPPED after a force cancel, or else the failure record to show.
+    `shared` holds the series and season objects of the queue item, so its
+    episodes load those pages once. Returns (url, outcome): outcome is None
+    once the episode is on disk, STOPPED after a force cancel, or else the
+    failure record to show.
     """
     from ..playwright import captcha
 
@@ -233,7 +279,7 @@ def _download_entry(queue_id, progress, entry, item, selected_path):
     provider = None
     try:
         db.update_queue_progress(queue_id, progress, url)
-        provider, episode = _build_episode(url, extra, item, selected_path)
+        provider, episode = _build_episode(url, extra, item, selected_path, shared)
         # Tells the captcha module to stream its browser into this queue item
         captcha._local.queue_id = queue_id
         try:
@@ -315,12 +361,15 @@ def _process(item):
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = _ItemErrors(item)
+    shared = {}
 
     if _refused_for_disk_space(item):
         return "failed"
 
     for index, entry in enumerate(entries):
-        errors.record(*_download_entry(queue_id, index, entry, item, selected_path))
+        errors.record(
+            *_download_entry(queue_id, index, entry, item, selected_path, shared)
+        )
 
         cancelled, forced = db.cancel_flags(queue_id)
         if cancelled:
@@ -352,6 +401,8 @@ class _Job:
         self.selected_path = paths.target_path(
             item["language"], item.get("custom_path_id")
         )
+        # Series and season objects its episodes share, see _series_context
+        self.shared = {}
         self.started = 0
         self.running = 0
         self.done = 0
@@ -458,7 +509,13 @@ class _EpisodeScheduler:
     def _start(self, job):
         entry = job.next_entry()
         future = self.pool.submit(
-            _download_entry, job.id, job.done, entry, job.item, job.selected_path
+            _download_entry,
+            job.id,
+            job.done,
+            entry,
+            job.item,
+            job.selected_path,
+            job.shared,
         )
         output = _output_key(entry)
         job.started += 1
