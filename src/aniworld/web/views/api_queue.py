@@ -28,6 +28,11 @@ def register(bp):
     bp.add_url_rule(
         "/queue/<int:queue_id>/retry", view_func=retry_item, methods=["POST"]
     )
+    bp.add_url_rule(
+        "/queue/<int:queue_id>/dismiss-errors",
+        view_func=dismiss_errors,
+        methods=["POST"],
+    )
     bp.add_url_rule("/captcha/<int:queue_id>/screenshot", view_func=captcha_screenshot)
     bp.add_url_rule("/captcha/<int:queue_id>/status", view_func=captcha_status)
     bp.add_url_rule(
@@ -178,6 +183,10 @@ def retry_item(queue_id):
         return jsonify({"error": "Item not found or not retryable"}), 400
     worker.ensure_started()
     return jsonify({"ok": True})
+
+
+def dismiss_errors(queue_id):
+    return _result(*db.dismiss_queue_errors(queue_id))
 
 
 def clear_completed():

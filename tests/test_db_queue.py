@@ -281,7 +281,7 @@ def test_cancelling_one_item_leaves_the_others_alone(queue_item):
 # Retrying
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("status", ("failed", "cancelled"))
-def test_retry_resets_everything(queue_item, status):
+def test_retry_resets_the_run(queue_item, status):
     queue_id = queue_item()
     db.set_queue_status(queue_id, "running")
     db.update_queue_progress(queue_id, 3, "https://x/ep4")
@@ -295,7 +295,9 @@ def test_retry_resets_everything(queue_item, status):
     assert item["status"] == "queued"
     assert item["current_episode"] == 0
     assert item["current_url"] is None
-    assert item["errors"] == "[]"
+    assert json.loads(item["errors"]) == [{"error": "boom"}], (
+        "errors stay until the worker reaches each episode again"
+    )
     assert item["started_at"] is None
     assert item["completed_at"] is None
     assert item["cancel_requested"] == 0
@@ -320,7 +322,8 @@ def test_a_partly_failed_item_retries_only_its_failed_episodes(queue_item):
     assert item["status"] == "queued"
     assert json.loads(item["episodes"]) == ["https://x/ep2"]
     assert item["total_episodes"] == 1
-    assert item["errors"] == "[]"
+    # the error stays until the retry reaches that episode
+    assert json.loads(item["errors"]) == [{"url": "https://x/ep2", "error": "boom"}]
 
 
 def test_a_partly_failed_retry_keeps_the_extras_of_its_entries(queue_item):
@@ -554,6 +557,32 @@ def test_move_needs_a_real_direction(queue_item):
 
 def test_moving_a_missing_item_reports_it():
     assert db.move_queue_item(4242, "up") == (False, "Item not found")
+
+
+@pytest.mark.parametrize("status", ("completed", "failed", "cancelled"))
+def test_errors_of_a_finished_item_can_be_dismissed(queue_item, status):
+    queue_id = queue_item()
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep1", "error": "boom"}])
+    db.set_queue_status(queue_id, status)
+
+    assert db.dismiss_queue_errors(queue_id) == (True, None)
+    assert db.get_queue_item(queue_id)["errors"] == "[]"
+
+
+@pytest.mark.parametrize("status", ("queued", "running"))
+def test_errors_of_an_active_item_stay(queue_item, status):
+    queue_id = queue_item()
+    db.update_queue_errors(queue_id, [{"error": "boom"}])
+    db.set_queue_status(queue_id, status)
+
+    ok, error = db.dismiss_queue_errors(queue_id)
+    assert not ok
+    assert "finished" in error
+    assert db.get_queue_item(queue_id)["errors"] != "[]"
+
+
+def test_dismissing_errors_of_a_missing_item():
+    assert db.dismiss_queue_errors(4242) == (False, "Item not found")
 
 
 # ---------------------------------------------------------------------------

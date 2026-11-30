@@ -245,6 +245,117 @@ def test_a_failed_item_can_be_retried_and_then_works(queue_item, run_worker):
     assert item["errors"] == "[]", "the old error is gone"
 
 
+def errors_of(queue_id):
+    return json.loads(db.get_queue_item(queue_id)["errors"])
+
+
+def test_a_retry_clears_the_error_of_an_episode_that_now_works(queue_item, run_worker):
+    urls = ["https://x/ep1", "https://x/ep2", "https://x/ep3"]
+    queue_id = queue_item(episodes=urls)
+    db.set_queue_status(queue_id, "running")
+    run_worker(queue_id, behaviour=RuntimeError("DNS blocked"))
+    assert len(errors_of(queue_id)) == 3
+
+    db.requeue_item(queue_id)
+    db.set_queue_status(queue_id, "running")
+    run_worker(
+        queue_id,
+        behaviour=lambda url: (
+            RuntimeError("still down") if url.endswith("ep2") else None
+        ),
+    )
+
+    item = db.get_queue_item(queue_id)
+    assert item["status"] == "completed"
+    assert json.loads(item["errors"]) == [
+        {"url": "https://x/ep2", "error": "still down"}
+    ]
+
+
+def test_errors_wait_until_their_episode_comes_up_again(queue_item, run_worker):
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2"])
+    db.update_queue_errors(
+        queue_id,
+        [
+            {"url": "https://x/ep1", "error": "old one"},
+            {"url": "https://x/ep2", "error": "old two"},
+        ],
+    )
+    db.set_queue_status(queue_id, "running")
+    seen = []
+
+    def watch(url):
+        seen.append([entry["error"] for entry in errors_of(queue_id)])
+
+    run_worker(queue_id, on_download=watch)
+
+    assert seen == [["old one", "old two"], ["old two"]]
+    assert errors_of(queue_id) == []
+
+
+def test_a_restarted_job_drops_errors_once_the_episodes_work(queue_item, run_worker):
+    """The container restart case: a running item is requeued with its errors."""
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2"])
+    db.set_queue_status(queue_id, "running")
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep1", "error": "CUII"}])
+    db.reset_stale_running()
+
+    db.set_queue_status(queue_id, "running")
+    run_worker(queue_id)
+    assert errors_of(queue_id) == []
+
+
+def test_a_new_failure_replaces_the_old_one(queue_item, run_worker):
+    queue_id = queue_item(episodes=["https://x/ep1"])
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep1", "error": "old"}])
+    db.set_queue_status(queue_id, "running")
+    run_worker(queue_id, behaviour=RuntimeError("new"))
+
+    assert errors_of(queue_id) == [{"url": "https://x/ep1", "error": "new"}]
+    assert db.get_queue_item(queue_id)["status"] == "failed"
+
+
+def test_old_string_errors_survive_until_a_full_run(queue_item, run_worker):
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2"])
+    db.update_queue_errors(queue_id, ["legacy failure"])
+    db.set_queue_status(queue_id, "running")
+    seen = []
+    run_worker(queue_id, on_download=lambda url: seen.append(errors_of(queue_id)))
+
+    assert seen[0] == ["legacy failure"], "nothing is rewritten before it has to be"
+    assert errors_of(queue_id) == [], "a full run leaves only its own failures"
+
+
+def test_old_string_errors_are_read_as_dicts():
+    item = {"errors": json.dumps(["boom", {"url": "u", "error": "bang"}])}
+    assert worker._stored_errors(item) == [
+        {"error": "boom"},
+        {"url": "u", "error": "bang"},
+    ]
+
+
+@pytest.mark.parametrize("raw", [None, "", "not json", "{}"])
+def test_unreadable_errors_start_empty(raw):
+    assert worker._stored_errors({"errors": raw}) == []
+
+
+def test_a_cancelled_retry_keeps_errors_it_did_not_reach(queue_item, run_worker):
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2"])
+    db.update_queue_errors(
+        queue_id,
+        [
+            {"url": "https://x/ep1", "error": "old one"},
+            {"url": "https://x/ep2", "error": "old two"},
+        ],
+    )
+    db.set_queue_status(queue_id, "running")
+    run_worker(queue_id, on_download=lambda url: db.cancel_queue_item(queue_id))
+
+    item = db.get_queue_item(queue_id)
+    assert item["status"] == "cancelled"
+    assert json.loads(item["errors"]) == [{"url": "https://x/ep2", "error": "old two"}]
+
+
 # ---------------------------------------------------------------------------
 # Cancelling
 # ---------------------------------------------------------------------------

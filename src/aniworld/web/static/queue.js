@@ -138,6 +138,11 @@
     true // toggle does not bubble
   );
 
+  // Older versions stored plain strings instead of {url, error} objects
+  function errorText(entry) {
+    return typeof entry === "string" ? entry : entry.error || "";
+  }
+
   function renderErrors(item) {
     let errors = [];
     try {
@@ -150,10 +155,13 @@
     const captcha = errors.find((entry) => entry.captcha_url);
     const rows = errors
       .slice(0, 8)
-      .map((entry) => `<li>${esc(entry.error || "")}</li>`)
+      .map((entry) => `<li>${esc(errorText(entry))}</li>`)
       .join("");
 
-    let markup = `<details class="queue-errors" data-errors-for="${item.id}"${openErrors.has(item.id) ? " open" : ""}><summary>${t("queue.errors", "Errors")} (${errors.length})</summary><ul>${rows}</ul></details>`;
+    const dismiss = ACTIVE.includes(item.status)
+      ? ""
+      : `<button class="btn btn-ghost" data-action="dismissErrors" data-id="${item.id}">${t("queue.dismiss_errors", "Dismiss errors")}</button>`;
+    let markup = `<details class="queue-errors" data-errors-for="${item.id}"${openErrors.has(item.id) ? " open" : ""}><summary>${t("queue.errors", "Errors")} (${errors.length})</summary><ul>${rows}</ul>${dismiss}</details>`;
     if (captcha) {
       markup += `<div class="action-row"><a class="btn btn-ghost" href="${esc(captcha.captcha_url)}" target="_blank" rel="noopener noreferrer">${t("queue.open_captcha", "Solve captcha in browser")}</a></div>`;
     }
@@ -457,6 +465,7 @@
     cancel: (id) => [`/api/queue/${id}/cancel`, "POST"],
     force: (id) => [`/api/queue/${id}/force-cancel`, "POST"],
     retry: (id) => [`/api/queue/${id}/retry`, "POST"],
+    dismissErrors: (id) => [`/api/queue/${id}/dismiss-errors`, "POST"],
     remove: (id) => [`/api/queue/${id}`, "DELETE"]
   };
 

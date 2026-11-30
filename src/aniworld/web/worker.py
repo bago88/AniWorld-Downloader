@@ -179,8 +179,16 @@ def _captcha_hint(provider, error):
     return None
 
 
+# What _download_entry returns for an episode a force cancel stopped part way
+STOPPED = "stopped"
+
+
 def _download_entry(queue_id, progress, entry, item, selected_path):
-    """Download one queued episode; return its failure record or None."""
+    """Download one queued episode.
+
+    Returns (url, outcome): outcome is None once the episode is on disk,
+    STOPPED after a force cancel, or else the failure record to show.
+    """
     from ..playwright import captcha
 
     url, extra = _episode_request(entry)
@@ -200,14 +208,66 @@ def _download_entry(queue_id, progress, entry, item, selected_path):
         # on the way down is the cancel, not a failure worth showing.
         if db.cancel_flags(queue_id)[1]:
             logger.info("Download of %s stopped by force cancel", url)
-            return None
+            return url, STOPPED
         logger.error("Download failed for %s: %s", url, exc)
         failure = {"url": url, "error": str(exc)}
         page_url = _captcha_hint(provider, exc)
         if page_url:
             failure["captcha_url"] = page_url(url)
-        return failure
-    return None
+        return url, failure
+    return url, None
+
+
+def _stored_errors(item):
+    """The item's error list, with old plain string entries turned into dicts."""
+    try:
+        entries = json.loads(item.get("errors") or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [
+        entry if isinstance(entry, dict) else {"error": str(entry)} for entry in entries
+    ]
+
+
+def _forget_errors_of(errors, url):
+    """Drop the errors recorded for one episode. Returns whether any were."""
+    kept = [entry for entry in errors if entry.get("url") != url]
+    removed = len(kept) != len(errors)
+    errors[:] = kept
+    return removed
+
+
+class _ItemErrors:
+    """A queue item's error list, kept in step with its episodes' outcomes.
+
+    Errors from an earlier run stay until their episode is reached again, so a
+    retry that gets cancelled early still shows what is left to fix.
+    """
+
+    def __init__(self, item):
+        self.queue_id = item["id"]
+        self.entries = _stored_errors(item)
+        self.failed_urls = []
+
+    def record(self, url, outcome):
+        if outcome == STOPPED:
+            return
+        changed = _forget_errors_of(self.entries, url)
+        if outcome:
+            self.entries.append(outcome)
+            self.failed_urls.append(url)
+            changed = True
+        if changed:
+            db.update_queue_errors(self.queue_id, self.entries)
+
+    def drop_stale(self):
+        """Every episode had its turn, so anything not failing this run is stale."""
+        current = [e for e in self.entries if e.get("url") in self.failed_urls]
+        if current != self.entries:
+            self.entries = current
+            db.update_queue_errors(self.queue_id, current)
 
 
 def _process(item):
@@ -217,13 +277,10 @@ def _process(item):
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     if _parallel_episodes() > 1 and len(entries) > 1:
         return _process_parallel(item, entries, selected_path)
-    errors = []
+    errors = _ItemErrors(item)
 
     for index, entry in enumerate(entries):
-        failure = _download_entry(queue_id, index, entry, item, selected_path)
-        if failure:
-            errors.append(failure)
-            db.update_queue_errors(queue_id, errors)
+        errors.record(*_download_entry(queue_id, index, entry, item, selected_path))
 
         cancelled, forced = db.cancel_flags(queue_id)
         if cancelled:
@@ -241,7 +298,7 @@ def _process_parallel(item, entries, selected_path):
     workers = _parallel_episodes()
     pending = iter(entries)
     running = set()
-    errors = []
+    errors = _ItemErrors(item)
     done = 0
     cancelled = forced = False
     with ThreadPoolExecutor(workers, thread_name_prefix="aniworld-episode") as pool:
@@ -259,10 +316,7 @@ def _process_parallel(item, entries, selected_path):
                 break
             finished, running = wait(running, return_when=FIRST_COMPLETED)
             for future in finished:
-                failure = future.result()
-                if failure:
-                    errors.append(failure)
-                    db.update_queue_errors(queue_id, errors)
+                errors.record(*future.result())
             cancelled, forced = db.cancel_flags(queue_id)
             # a forced stop killed these episodes part way, they do not count
             if not forced:
@@ -283,7 +337,7 @@ def _finish_cancelled(item, done, forced, errors):
     db.update_queue_progress(queue_id, done, "")
     # asking to stop after the last episode still leaves everything on disk
     total = len(json.loads(item["episodes"]))
-    everything_done = not forced and done >= total and not errors
+    everything_done = not forced and done >= total and not errors.failed_urls
     status = "completed" if everything_done else "cancelled"
     db.set_queue_status(queue_id, status)
     if everything_done and item.get("source") == "discord":
@@ -295,20 +349,22 @@ def _finish(item, errors):
     queue_id = item["id"]
     total = len(json.loads(item["episodes"]))
     db.update_queue_progress(queue_id, total, "")
+    errors.drop_stale()
+    failed = len(errors.failed_urls)
     # Some failed episodes still leave the rest on disk. The item stays
     # "completed" and its error list is what marks it as partly failed.
-    status = "failed" if errors and len(errors) == total else "completed"
+    status = "failed" if failed and failed == total else "completed"
     db.set_queue_status(queue_id, status)
-    if status == "completed" and errors:
+    if status == "completed" and failed:
         logger.warning(
             "Queue item %s finished, %s of %s episodes failed",
             queue_id,
-            len(errors),
+            failed,
             total,
         )
 
     if status == "completed" and item.get("source") == "discord":
-        _notify_discord(item, failed=len(errors))
+        _notify_discord(item, failed=failed)
     return status
 
 
