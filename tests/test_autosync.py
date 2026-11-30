@@ -1166,3 +1166,38 @@ def test_the_copy_language_is_passed_on_in_full_mode(monkeypatch, german_folder)
         candidate(german_folder, {"German Dub"}, lang_folder="german-dub"), "VOE"
     )
     assert seen["language"] == "German Dub"
+
+
+def test_season_pages_are_loaded_side_by_side():
+    import threading
+
+    both_loading = threading.Barrier(2, timeout=5)
+
+    class Season:
+        loaded = False
+
+        @property
+        def episodes(self):
+            if not self.loaded:
+                both_loading.wait()
+                self.loaded = True
+            return []
+
+    series = SimpleNamespace(seasons=[Season(), Season()])
+    assert autosync._missing_episodes(series, set()) == []
+
+
+def test_a_season_page_that_fails_to_load_fails_the_series():
+    class Season:
+        def __init__(self, broken):
+            self.broken = broken
+
+        @property
+        def episodes(self):
+            if self.broken:
+                raise RuntimeError("aniworld.to answered HTTP 503")
+            return []
+
+    series = SimpleNamespace(seasons=[Season(False), Season(True)])
+    with pytest.raises(RuntimeError, match="503"):
+        autosync._missing_episodes(series, set())

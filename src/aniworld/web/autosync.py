@@ -18,6 +18,7 @@ the episodes the feed actually announced, for people who have gaps on purpose.
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from ..config import LANG_CODE_MAP, LANG_KEY_MAP, LANG_LABELS
@@ -46,6 +47,9 @@ MIN_TICK_SECONDS = 5
 
 # How far ahead of now a stored "last run" may be before it is treated as junk
 _CLOCK_SLACK = timedelta(minutes=5)
+
+# Season pages of one series fetched at the same time
+SEASON_PAGE_READERS = 6
 
 # A run that could not read the feed did nothing, so it does not count as the
 # last run; it is tried again after this instead of a whole interval later
@@ -319,6 +323,14 @@ def _listed_languages(season, episode):
     return rows.get(episode.episode_number if number is None else number, ())
 
 
+def _load_season_pages(seasons):
+    """Fetch the season pages side by side instead of one after another."""
+    if len(seasons) < 2:
+        return
+    with ThreadPoolExecutor(SEASON_PAGE_READERS) as pool:
+        list(pool.map(lambda season: season.episodes, seasons))
+
+
 def _missing_episodes(series, have, *, language=None, ambiguous_urls=None):
     """Episode URLs of a series that are not in this copy yet.
 
@@ -330,6 +342,7 @@ def _missing_episodes(series, have, *, language=None, ambiguous_urls=None):
         # A real series always has at least one; an empty list means the page
         # did not parse, and "up to date" would hide that
         raise RuntimeError("The series page lists no seasons.")
+    _load_season_pages(seasons)
     missing = []
     for season in seasons:
         episodes = season.episodes
