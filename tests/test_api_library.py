@@ -361,7 +361,7 @@ def test_genre_http_errors_return_json(client, monkeypatch, library, status):
         if status == 404
         else "Failed to fetch genre Action"
     }
-    assert "genre:moflix:Action:1" not in api_media._browse_cache
+    assert "genre:moflix:Action" not in api_media._browse_cache
 
 
 @pytest.mark.parametrize("library", [niquests, curl_cffi.requests])
@@ -373,7 +373,7 @@ def test_genre_timeouts_return_json(client, monkeypatch, library):
     response = client.get("/api/genre?site=moflix&slug=Action")
     assert response.status_code == 502
     assert response.get_json() == {"error": "Failed to fetch genre Action"}
-    assert "genre:moflix:Action:1" not in api_media._browse_cache
+    assert "genre:moflix:Action" not in api_media._browse_cache
 
 
 def test_the_genre_list_is_cached_per_site(client, monkeypatch):
@@ -420,6 +420,51 @@ def test_a_flat_listing_is_sliced_into_pages(client, flat_listing):
         f"Movie {n}" for n in range(30, 60)
     ]
     assert body["has_more"] is True
+
+
+def test_later_pages_of_a_flat_listing_reuse_what_was_fetched(client, flat_listing):
+    for page in range(1, 5):
+        body = client.get(f"/api/genre?site=kinox&slug=Horror&page={page}").get_json()
+        assert body["results"][0]["title"] == f"Movie {(page - 1) * 30}"
+    # each fetch at least doubles, so four pages take three fetches, not four
+    assert [limit for _, _, limit in flat_listing] == [31, 62, 124]
+
+
+def test_the_end_of_a_flat_listing_is_not_fetched_again(client, flat_listing):
+    client.get("/api/genre?site=kinox&slug=Horror&page=4")
+    body = client.get("/api/genre?site=kinox&slug=Horror&page=3").get_json()
+    assert len(flat_listing) == 1
+    assert body["has_more"] is True
+    last = client.get("/api/genre?site=kinox&slug=Horror&page=4").get_json()
+    assert last["has_more"] is False
+    assert [item["title"] for item in last["results"]][-1] == "Movie 99"
+
+
+def test_a_page_beyond_the_limit_is_refused(client, flat_listing):
+    page = api_media.GENRE_MAX_PAGE + 1
+    response = client.get(f"/api/genre?site=kinox&slug=Horror&page={page}")
+    assert response.status_code == 400
+    assert flat_listing == []
+
+
+def test_the_last_allowed_page_offers_no_more(client, monkeypatch):
+    from aniworld.web import sitesearch
+
+    monkeypatch.setattr(
+        sitesearch,
+        "genre_results",
+        lambda site, genre, limit: (
+            [
+                {"title": str(n), "url": f"https://x/{n}", "poster": ""}
+                for n in range(limit)
+            ],
+            True,
+        ),
+    )
+    page = api_media.GENRE_MAX_PAGE
+    body = client.get(f"/api/genre?site=kinox&slug=Horror&page={page}").get_json()
+    assert len(body["results"]) == 30
+    assert body["has_more"] is False
 
 
 def test_the_end_of_a_flat_listing_reports_no_more(client, monkeypatch):
@@ -515,6 +560,15 @@ def test_a_good_fetch_is_cached(monkeypatch):
     assert api_media._cached("row", once) == [{"title": "Naruto"}]
     assert api_media._cached("row", once) == [{"title": "Naruto"}]
     assert len(calls) == 1
+
+
+def test_the_cache_drops_the_least_recently_used_entry(monkeypatch):
+    monkeypatch.setattr(api_media, "BROWSE_CACHE_SIZE", 2)
+    api_media._cached("a", lambda: ["a"])
+    api_media._cached("b", lambda: ["b"])
+    api_media._cached("a", lambda: pytest.fail("a is still cached"))
+    api_media._cached("c", lambda: ["c"])
+    assert list(api_media._browse_cache) == ["a", "c"]
 
 
 def test_a_stale_cache_entry_is_refetched(monkeypatch):

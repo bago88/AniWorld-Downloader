@@ -3,7 +3,9 @@
 import ipaddress
 import re
 import socket
+import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -47,9 +49,16 @@ _PROXY_IMAGE_TYPES = frozenset(
 )
 _MAX_PROXY_IMAGE_BYTES = 8 * 1024 * 1024
 
-# Browse rows change slowly, so cache them for an hour per process.
+# Browse rows change slowly, so cache them for an hour per process. Genre slugs
+# and pages come from the request, so the cache drops its least used entries.
 BROWSE_TTL = 3600
-_browse_cache = {}
+BROWSE_CACHE_SIZE = 256
+_browse_cache = OrderedDict()
+_browse_lock = threading.Lock()
+
+# Deep enough for anyone scrolling a genre; past it a request would make the
+# server crawl a whole site.
+GENRE_MAX_PAGE = 50
 
 # Sites that list one movie per page instead of seasons.
 SINGLE_PAGE_SITES = ("MegaKino", "FilmPalast", "Filmo")
@@ -720,21 +729,46 @@ def _genre_page(site, slug, page):
     """One page worth of a genre listing, plus whether another one follows.
 
     AniWorld pages its own genre listing. The other sites hand back a single
-    flat list, so ask for one title more than the page needs: that both fills
-    the page and settles whether there is anything behind it.
+    flat list, so it is cached whole and every page is sliced out of it.
     """
     if site == "aniworld":
-        return fetch_genre_animes(slug, page)
+        return _cached(
+            f"genre:{site}:{slug}:{page}",
+            lambda: fetch_genre_animes(slug, page),
+            raise_errors=True,
+        )
 
     end = page * GENRE_PAGE_SIZE
-    results, has_more = sitesearch.genre_results(site, slug, end + 1)
+    # One title more than the page needs settles whether there is anything behind it
+    listing = _flat_genre_listing(site, slug, end + 1)
+    results = listing["results"]
     return {
         "results": [
             {"title": item["title"], "url": item["url"], "poster_url": item["poster"]}
             for item in results[end - GENRE_PAGE_SIZE : end]
         ],
-        "has_more": has_more,
+        "has_more": listing["has_more"] or len(results) > end,
     }
+
+
+def _flat_genre_listing(site, slug, needed):
+    """A site's genre listing, holding at least `needed` titles if it has them.
+
+    The sites only take a limit and always crawl from the first page, so every
+    fetch at least doubles the limit: scrolling to page n costs about 2n pages
+    upstream rather than n squared.
+    """
+    key = f"genre:{site}:{slug}"
+    listing = _cache_get(key)
+    if listing and (listing["limit"] >= needed or not listing["has_more"]):
+        return listing
+
+    grown = 2 * listing["limit"] if listing else 0
+    limit = min(max(needed, grown), GENRE_MAX_PAGE * GENRE_PAGE_SIZE + 1)
+    results, has_more = sitesearch.genre_results(site, slug, limit)
+    listing = {"results": results, "has_more": has_more, "limit": limit}
+    _cache_put(key, listing)
+    return listing
 
 
 def genre():
@@ -750,13 +784,11 @@ def genre():
         page = max(1, int(request.args.get("page", 1)))
     except ValueError:
         return jsonify({"error": "page must be a number"}), 400
+    if page > GENRE_MAX_PAGE:
+        return jsonify({"error": f"page cannot be above {GENRE_MAX_PAGE}"}), 400
 
     try:
-        data = _cached(
-            f"genre:{site}:{slug}:{page}",
-            lambda: _genre_page(site, slug, page),
-            raise_errors=True,
-        )
+        data = _genre_page(site, slug, page)
     except (HTTPError, CurlHTTPError) as exc:
         if exc.response is not None and exc.response.status_code == 404:
             return jsonify({"error": f"Genre not available: {slug}"}), 404
@@ -777,7 +809,7 @@ def genre():
                 {**item, "poster_url": media.proxy_image(item.get("poster_url", ""))}
                 for item in data["results"]
             ],
-            "has_more": data["has_more"],
+            "has_more": data["has_more"] and page < GENRE_MAX_PAGE,
             "page": page,
         }
     )
@@ -857,10 +889,9 @@ _BROWSE_ROWS = (
 
 
 def _cached(key, fetch, *, raise_errors=False):
-    now = time.time()
-    entry = _browse_cache.get(key)
-    if entry and now - entry[0] < BROWSE_TTL:
-        return entry[1]
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
     try:
         results = fetch()
     except Exception as exc:
@@ -869,8 +900,28 @@ def _cached(key, fetch, *, raise_errors=False):
         logger.warning("Browse fetch '%s' failed: %s", key, exc)
         return None
     if results is not None:
-        _browse_cache[key] = (now, results)
+        _cache_put(key, results)
     return results
+
+
+def _cache_get(key):
+    with _browse_lock:
+        entry = _browse_cache.get(key)
+        if entry is None:
+            return None
+        if time.time() - entry[0] >= BROWSE_TTL:
+            del _browse_cache[key]
+            return None
+        _browse_cache.move_to_end(key)
+        return entry[1]
+
+
+def _cache_put(key, value):
+    with _browse_lock:
+        _browse_cache[key] = (time.time(), value)
+        _browse_cache.move_to_end(key)
+        while len(_browse_cache) > BROWSE_CACHE_SIZE:
+            _browse_cache.popitem(last=False)
 
 
 def _make_browse_view(key, fetch):

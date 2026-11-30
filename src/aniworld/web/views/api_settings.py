@@ -247,14 +247,17 @@ def update_custom_path(path_id):
         if isinstance(value, str) and not value.strip():
             return jsonify({"error": f"{field} cannot be empty"}), 400
 
-    db.update_custom_path(
-        path_id,
-        name=name.strip() if isinstance(name, str) else None,
-        path=path.strip() if isinstance(path, str) else None,
-        default_sites=normalize_default_sites(data["default_sites"])
-        if "default_sites" in data
-        else None,
-    )
+    try:
+        db.update_custom_path(
+            path_id,
+            name=name.strip() if isinstance(name, str) else None,
+            path=path.strip() if isinstance(path, str) else None,
+            default_sites=normalize_default_sites(data["default_sites"])
+            if "default_sites" in data
+            else None,
+        )
+    except sqlite3.IntegrityError:
+        return jsonify({"error": "A path with that name already exists"}), 409
     return jsonify({"ok": True})
 
 

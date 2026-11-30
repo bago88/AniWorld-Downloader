@@ -66,7 +66,6 @@ def get_db():
     conn = sqlite3.connect(str(DB_PATH), timeout=60.0, factory=_Connection)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA busy_timeout=60000;")
     except sqlite3.Error:
         pass
@@ -223,7 +222,10 @@ def init_db():
     global _initialized
     if _initialized:
         return
+    _forget_admin_state()
     with session() as conn:
+        # Stored in the database file, so once is enough for every later connection
+        conn.execute("PRAGMA journal_mode=WAL;")
         for statement in _TABLES:
             conn.execute(statement)
         for table, columns in _MIGRATIONS.items():
@@ -252,9 +254,22 @@ def _bootstrap_admin():
 # ---------------------------------------------------------------------------
 # Users
 # ---------------------------------------------------------------------------
+# Asked on nearly every request. Only a yes is remembered: the last admin can
+# never be removed, so it cannot go stale, while a no must be seen to flip.
+_admin_exists = False
+
+
+def _forget_admin_state():
+    global _admin_exists
+    _admin_exists = False
+
+
 def has_any_admin():
-    with session() as conn:
-        return _admin_count(conn) > 0
+    global _admin_exists
+    if not _admin_exists:
+        with session() as conn:
+            _admin_exists = _admin_count(conn) > 0
+    return _admin_exists
 
 
 def create_user(username, password, role="user"):
@@ -263,7 +278,8 @@ def create_user(username, password, role="user"):
             "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
             (username, generate_password_hash(password), role),
         )
-        return cur.lastrowid
+    _forget_admin_state()
+    return cur.lastrowid
 
 
 @functools.cache
@@ -307,6 +323,7 @@ def find_or_create_sso_user(
                     "UPDATE users SET role = 'admin' WHERE id = ?", (user["id"],)
                 )
                 user["role"] = "admin"
+                _forget_admin_state()
             return {
                 "id": user["id"],
                 "username": user["username"],
@@ -326,7 +343,8 @@ def find_or_create_sso_user(
             "VALUES (?, '', ?, 'sso', ?, ?)",
             (name, role, subject, issuer),
         )
-        return {"id": cur.lastrowid, "username": name, "role": role}
+    _forget_admin_state()
+    return {"id": cur.lastrowid, "username": name, "role": role}
 
 
 def get_user(user_id):
@@ -354,6 +372,7 @@ def delete_user(user_id):
         if user["role"] == "admin" and _last_admin(conn):
             return False, "Cannot delete the last admin"
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    _forget_admin_state()
     return True, None
 
 
@@ -367,6 +386,7 @@ def update_user_role(user_id, role):
         if user["role"] == "admin" and role != "admin" and _last_admin(conn):
             return False, "Cannot demote the last admin"
         conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+    _forget_admin_state()
     return True, None
 
 
@@ -437,8 +457,25 @@ def add_to_queue(
     source="manual",
     discord_user_id=None,
     series_folder=None,
+    reject_duplicate=False,
 ):
+    """Queue a job and return its id.
+
+    With reject_duplicate, returns None instead when the very same job is still
+    waiting or running. The check and the insert share one write lock, so two
+    requests racing each other cannot both get through.
+    """
     with session() as conn:
+        if reject_duplicate:
+            conn.execute("BEGIN IMMEDIATE")
+            duplicate = conn.execute(
+                "SELECT 1 FROM download_queue WHERE series_url = ? AND episodes = ? "
+                "AND language = ? AND custom_path_id IS ? "
+                "AND status IN ('queued','running')",
+                (series_url, json.dumps(episodes), language, custom_path_id),
+            ).fetchone()
+            if duplicate:
+                return None
         cur = conn.execute(
             "INSERT INTO download_queue "
             "(title, series_url, episodes, total_episodes, language, provider, username, "
@@ -551,30 +588,47 @@ def get_queue_page(status=None, search=None, sort="smart", limit=25, offset=0):
     The total is what the pager needs to know how many pages there are, and it
     has to be counted under the same filter, not the whole table.
     """
+    with session() as conn:
+        return _queue_page(conn, status, search, sort, limit, offset)
+
+
+def get_queue_page_with_counts(
+    status=None, search=None, sort="smart", limit=25, offset=0
+):
+    """get_queue_page plus queue_counts, read over a single connection."""
+    with session() as conn:
+        items, total = _queue_page(conn, status, search, sort, limit, offset)
+        return items, total, _queue_counts(conn)
+
+
+def _queue_page(conn, status, search, sort, limit, offset):
     order = _QUEUE_SORTS.get(sort or "smart", _QUEUE_ORDER)
     where, params = _queue_filter(status, search)
     limit = max(1, min(int(limit), QUEUE_PAGE_MAX))
     offset = max(0, int(offset))
 
-    with session() as conn:
-        total = conn.execute(
-            f"SELECT COUNT(*) AS n FROM download_queue {where}", params
-        ).fetchone()["n"]
-        items = _rows(
-            conn,
-            f"SELECT {_QUEUE_SLIM_COLUMNS}, {_DURATION_SQL} FROM download_queue "
-            f"{where} {order} LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        )
+    total = conn.execute(
+        f"SELECT COUNT(*) AS n FROM download_queue {where}", params
+    ).fetchone()["n"]
+    items = _rows(
+        conn,
+        f"SELECT {_QUEUE_SLIM_COLUMNS}, {_DURATION_SQL} FROM download_queue "
+        f"{where} {order} LIMIT ? OFFSET ?",
+        (*params, limit, offset),
+    )
     return items, total
 
 
 def queue_counts():
     """How many rows sit in each status, for the nav badge and the filter chips."""
     with session() as conn:
-        rows = conn.execute(
-            "SELECT status, COUNT(*) AS n FROM download_queue GROUP BY status"
-        ).fetchall()
+        return _queue_counts(conn)
+
+
+def _queue_counts(conn):
+    rows = conn.execute(
+        "SELECT status, COUNT(*) AS n FROM download_queue GROUP BY status"
+    ).fetchall()
 
     counts = {status: 0 for status in QUEUE_STATUSES}
     for row in rows:

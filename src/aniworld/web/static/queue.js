@@ -18,7 +18,9 @@
   const clearBtn = document.getElementById("clearCompletedBtn");
 
   const PAGE_SIZE = 25;
-  const POLL = 1500;
+  // Fast only while something is queued or running; an idle queue barely changes.
+  const BUSY_POLL = 1500;
+  const IDLE_POLL = 15000;
   // Long enough for a loaded server, short enough that a wedged request cannot
   // sit there forever holding the poller shut.
   const TIMEOUT = 10000;
@@ -27,13 +29,14 @@
 
   // A little longer than the poll, so the bar is still gliding towards the
   // last value when the next one arrives and never comes to a stop.
-  list.style.setProperty("--progress-step", `${POLL + 200}ms`);
+  list.style.setProperty("--progress-step", `${BUSY_POLL + 200}ms`);
 
   const state = { status: "", q: "", sort: "smart", page: 0 };
   let total = 0;
   let timer = null;
   let inFlight = false;
   let loaded = false;
+  let busy = false;
 
   /* ===== Formatting ===== */
   const STATUS_LABELS = {
@@ -397,6 +400,7 @@
 
       render(data.items || [], data.ffmpeg_progress || {});
       paintControls(data.counts);
+      busy = Boolean(data.counts && data.counts.active);
       loaded = true;
     } catch (error) {
       // Keep whatever is already on screen; only a first load has nothing to
@@ -412,6 +416,7 @@
       }
     } finally {
       inFlight = false;
+      schedule();
     }
   }
 
@@ -421,8 +426,9 @@
   }
 
   function schedule() {
-    clearInterval(timer);
-    timer = setInterval(refresh, POLL);
+    clearTimeout(timer);
+    if (document.hidden) return;
+    timer = setTimeout(refresh, busy ? BUSY_POLL : IDLE_POLL);
   }
 
   /* ===== Events ===== */
@@ -569,10 +575,10 @@
   window.refreshQueue = refresh;
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) refresh();
+    if (document.hidden) clearTimeout(timer);
+    else refresh();
   });
 
   renderNotice(`<div class="empty-state">${t("common.loading", "Loading...")}</div>`);
   refresh();
-  schedule();
 })();

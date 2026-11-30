@@ -31,6 +31,9 @@
   // as well. Anything that queues a download calls it without caring which.
   window.refreshQueue = refreshBadge;
 
+  // The queue page polls the same counts already and paints the badge itself
+  if (document.getElementById("queueList")) return;
+
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refreshBadge();
   });

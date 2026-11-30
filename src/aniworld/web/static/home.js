@@ -905,8 +905,11 @@
   async function queueEpisodes(mode) {
     if (mode !== "selected") {
       episodeSpinner.classList.add("active");
-      await loadAllSeasons();
-      episodeSpinner.classList.remove("active");
+      try {
+        await loadAllSeasons();
+      } finally {
+        episodeSpinner.classList.remove("active");
+      }
     }
     // A season that failed to load would otherwise look complete
     const failed = seasons.filter((_, index) => !episodeCache[index]).length;

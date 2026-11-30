@@ -69,7 +69,10 @@ def start_download():
         provider=provider,
         username=current_username(),
         custom_path_id=data.get("custom_path_id"),
+        reject_duplicate=True,
     )
+    if queue_id is None:
+        return jsonify({"error": "This download is already in the queue"}), 409
     worker.ensure_started()
     return jsonify({"queue_id": queue_id})
 
@@ -132,7 +135,7 @@ def list_queue():
         ), 400
     limit = min(limit, db.QUEUE_PAGE_MAX)
 
-    items, total = db.get_queue_page(
+    items, total, counts = db.get_queue_page_with_counts(
         status=status,
         search=(args.get("q") or "").strip() or None,
         sort=sort,
@@ -145,7 +148,7 @@ def list_queue():
             "total": total,
             "limit": limit,
             "offset": offset,
-            "counts": db.queue_counts(),
+            "counts": counts,
             "ffmpeg_progress": get_ffmpeg_progress(),
         }
     )
