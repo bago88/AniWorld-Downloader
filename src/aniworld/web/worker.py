@@ -108,28 +108,64 @@ def _episode_request(entry):
     return url, extra
 
 
-def _build_episode(url, extra, item, selected_path):
+# How each site derives the series and season page from an episode URL,
+# the same way its episode class does when it is left to load them itself.
+_CONTEXT_URLS = {
+    "AniWorld": lambda url: (url.rsplit("/", 2)[0], url.rsplit("/", 1)[0]),
+    "SerienStream": lambda url: (
+        url.rsplit("/staffel-", 1)[0],
+        url.rsplit("/episode-", 1)[0],
+    ),
+}
+
+
+def _one_per_url(shared, cls, url, **kwargs):
+    """One lazily loaded page object per URL for the whole queue item."""
+    key = (cls, url)
+    if key not in shared:
+        shared[key] = cls(url=url, **kwargs)
+    return shared[key]
+
+
+def _series_context(provider, url, shared):
+    """Series and season every episode of one queue item reuses.
+
+    Without this, each episode fetched the series page again and could land in
+    a different folder if the site changed the year or IMDb id mid batch.
+    """
+    split = _CONTEXT_URLS.get(provider.name)
+    if split is None:
+        return {}
+    series_url, season_url = split(url)
+    try:
+        series = _one_per_url(shared, provider.series_cls, series_url)
+        season = _one_per_url(shared, provider.season_cls, season_url, series=series)
+    except ValueError:
+        return {}
+    return {"series": series, "season": season}
+
+
+def _build_episode(url, extra, item, selected_path, shared=None):
+    shared = {} if shared is None else shared
     url = normalize_url(url)
     provider = resolve_provider(url)
     kwargs = {
         "url": url,
         "selected_language": item["language"],
         "selected_provider": item["provider"],
+        **_series_context(provider, url, shared),
     }
 
-    series = None
     if provider.name == "MangaFire":
         series_url = extra.get("_series_url") or url.rstrip("/").rsplit("/", 2)[0]
-        series_url = normalize_url(series_url)
         try:
-            series = provider.series_cls(url=series_url)
+            kwargs["series"] = _one_per_url(
+                shared, provider.series_cls, normalize_url(series_url)
+            )
         except Exception:
-            series = None
+            pass
         kwargs["format"] = extra.get("_format") or mangafire_format()
 
-    # MegaKino episodes build their own series context internally
-    if series is not None and provider.name != "MegaKino":
-        kwargs["series"] = series
     if "selected_pages" in extra:
         kwargs["selected_pages"] = extra["selected_pages"]
     if selected_path:
@@ -161,13 +197,14 @@ def _process(item):
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = []
+    shared = {}
 
     for index, entry in enumerate(entries):
         url, extra = _episode_request(entry)
         provider = None
         try:
             db.update_queue_progress(queue_id, index, url)
-            provider, episode = _build_episode(url, extra, item, selected_path)
+            provider, episode = _build_episode(url, extra, item, selected_path, shared)
             # Tells the captcha module to stream its browser into this queue item
             captcha._local.queue_id = queue_id
             try:

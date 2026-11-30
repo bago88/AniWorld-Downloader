@@ -43,7 +43,7 @@ def run_worker(monkeypatch):
     calls = Calls()
 
     def factory(queue_id, behaviour=None, on_download=None):
-        def build(url, extra, item, selected_path):
+        def build(url, extra, item, selected_path, shared=None):
             calls.append({"url": url, "extra": extra, "selected_path": selected_path})
             wanted = behaviour(url) if callable(behaviour) else behaviour
             return FakeProvider(), FakeEpisode(url, wanted, on_download)
@@ -524,7 +524,7 @@ def run_loop(monkeypatch):
             raise Idle
 
     def factory(behaviour=None):
-        def build(url, extra, item, selected_path):
+        def build(url, extra, item, selected_path, shared=None):
             wanted = behaviour(url) if callable(behaviour) else behaviour
             return FakeProvider(), FakeEpisode(url, wanted)
 
@@ -602,3 +602,77 @@ def test_the_loop_survives_a_crashing_item(
 
     assert db.get_queue_item(crashing)["status"] == "failed"
     assert webhook_calls == [1]
+
+
+# ---------------------------------------------------------------------------
+# One series and season per queue item
+# ---------------------------------------------------------------------------
+ITEM = {"language": "German Dub", "provider": "VOE"}
+ANIWORLD = "https://aniworld.to/anime/stream/kaguya-sama-love-is-war"
+STO = "https://s.to/serie/the-rookie"
+
+
+def test_episodes_of_one_item_share_the_series_and_season():
+    shared = {}
+    _, first = worker._build_episode(
+        f"{ANIWORLD}/staffel-1/episode-1", {}, ITEM, None, shared
+    )
+    _, second = worker._build_episode(
+        f"{ANIWORLD}/staffel-1/episode-2", {}, ITEM, None, shared
+    )
+    _, other_season = worker._build_episode(
+        f"{ANIWORLD}/staffel-2/episode-1", {}, ITEM, None, shared
+    )
+
+    assert second.series is first.series
+    assert second.season is first.season
+    assert other_season.series is first.series
+    assert other_season.season is not first.season
+    assert other_season.season.url == f"{ANIWORLD}/staffel-2"
+
+
+def test_a_shared_season_knows_its_series():
+    _, episode = worker._build_episode(f"{ANIWORLD}/filme/film-1", {}, ITEM, None, {})
+    assert episode.season.url == f"{ANIWORLD}/filme"
+    assert episode.season.series is episode.series
+
+
+def test_serienstream_episodes_share_the_series_and_season():
+    shared = {}
+    _, first = worker._build_episode(
+        f"{STO}/staffel-1/episode-1", {}, ITEM, None, shared
+    )
+    _, second = worker._build_episode(
+        f"{STO}/staffel-1/episode-2", {}, ITEM, None, shared
+    )
+    assert second.series is first.series
+    assert second.season is first.season
+    assert first.series.url == STO
+
+
+def test_separate_items_do_not_share_anything():
+    _, first = worker._build_episode(f"{STO}/staffel-1/episode-1", {}, ITEM, None)
+    _, second = worker._build_episode(f"{STO}/staffel-1/episode-2", {}, ITEM, None)
+    assert second.series is not first.series
+
+
+def test_process_hands_every_episode_the_same_cache(queue_item, monkeypatch):
+    seen = []
+
+    def build(url, extra, item, selected_path, shared=None):
+        seen.append(shared)
+        return FakeProvider(), FakeEpisode(url)
+
+    monkeypatch.setattr(worker, "_build_episode", build)
+    worker._process(db.get_queue_item(queue_item(episodes=["ep1", "ep2", "ep3"])))
+
+    assert len(seen) == 3
+    assert seen[0] is seen[1] is seen[2]
+
+
+def test_mangafire_chapters_share_the_series():
+    shared = {}
+    title = "https://mangafire.to/title/z9w-velvet-kisss"
+    _, first = worker._build_episode(f"{title}/chapter/1", {}, ITEM, None, shared)
+    _, second = worker._build_episode(f"{title}/chapter/2", {}, ITEM, None, shared)
+    assert second.series is first.series
