@@ -221,9 +221,14 @@ def read_title(folder, custom_path_id=None, lang_folder=None):
 
 
 def _safe_child(base, folder):
-    """Return a child within `base`, excluding the base itself."""
+    """Return a child within `base`, excluding the base itself.
+
+    The name must be one path component other than "." and "..". Dots inside a
+    name are fine ("...und dann kam Polly"); resolving below still catches
+    anything that ends up outside `base`, symlinks included.
+    """
     name = str(folder or "")
-    if not name or "/" in name or "\\" in name or "\x00" in name or ".." in name:
+    if name in ("", ".", "..") or any(c in name for c in ("/", "\\", "\x00")):
         return None
     child = base / name
     try:

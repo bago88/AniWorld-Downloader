@@ -185,11 +185,17 @@ def test_reading_a_missing_title_is_an_error():
 
 
 @pytest.mark.parametrize(
-    "folder", ["../secrets", "..", "a/b", "a\\b", "", "sub/../../etc"]
+    "folder",
+    ["../secrets", "..", ".", ".. ", "...", "a/b", "a\\b", "", "sub/../../etc"],
 )
 def test_traversal_attempts_are_refused(folder):
     with pytest.raises(library.LibraryError):
         library.read_title(folder)
+
+
+def test_a_title_starting_with_dots_can_be_read(episode_file):
+    episode_file("...und dann kam Polly", 1, 1)
+    assert library.read_title("...und dann kam Polly")["total_episodes"] == 1
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
@@ -208,6 +214,12 @@ def test_deleting_a_whole_title(episode_file, downloads):
     episode_file("Naruto", 1, 1)
     assert library.delete("Naruto") == 1
     assert not (downloads / "Naruto").exists()
+
+
+def test_a_title_with_dots_in_its_name_can_be_deleted(episode_file, downloads):
+    episode_file("Was nun..Teil 2", 1, 1)
+    assert library.delete("Was nun..Teil 2") == 1
+    assert not (downloads / "Was nun..Teil 2").exists()
 
 
 def test_a_title_that_cannot_be_deleted_is_an_error(
