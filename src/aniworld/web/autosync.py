@@ -228,7 +228,9 @@ def find_candidates():
     """
     episodes = fetch_new_episodes()
     if episodes is None:
-        raise RuntimeError("Could not fetch the newest episodes from aniworld.to")
+        raise RuntimeError(
+            "Could not read the newest episodes from aniworld.to, see the log."
+        )
 
     folders = _library_folders()
     excluded = db.excluded_series_urls()

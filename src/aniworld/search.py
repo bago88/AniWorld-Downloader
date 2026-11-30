@@ -392,85 +392,82 @@ def fetch_popular_movies():
     )
 
 
+_FEED_EPISODE_LINK = re.compile(
+    r'<a\s[^>]*?href="(?:https://aniworld\.to)?'
+    r'(/anime/stream/[^"/]+/staffel-(\d+)/episode-(\d+))"[^>]*>'
+)
+_ANY_LINK = re.compile(r"<a\b")
+_FEED_TIMEOUT = 30
+
+
+def _feed_rows(html):
+    """Each episode link with the markup that belongs to it.
+
+    A row runs from its episode link up to the next link of any kind, so the
+    flags of one row never bleed into the next and the parser does not care
+    how deeply the site nests its divs.
+    """
+    for link in _FEED_EPISODE_LINK.finditer(html):
+        next_link = _ANY_LINK.search(html, link.end())
+        row_end = next_link.start() if next_link else len(html)
+        yield link, html[link.start() : row_end]
+
+
 def fetch_new_episodes():
     """Fetch the latest episodes from aniworld.to/neue-episoden.
 
-    Returns a deduplicated list of episode dicts (grouped by URL, languages merged),
-    or None on error.
+    Returns a deduplicated list of episode dicts (grouped by URL, languages
+    merged), or None when the page could not be fetched or held no episode at
+    all, which on this page only happens when its markup has changed.
     """
     try:
-        response = GLOBAL_SESSION.get(NEW_EPISODES_URL)
+        response = GLOBAL_SESSION.get(NEW_EPISODES_URL, timeout=_FEED_TIMEOUT)
         response.raise_for_status()
         html = response.text
     except Exception as e:
         logger.error(f"Failed to fetch new episodes: {e}")
         return None
 
-    # Try to narrow scope to the newEpisodeList block
     block_match = re.search(r'class="newEpisodeList">(.*)', html, re.DOTALL)
     search_html = block_match.group(1) if block_match else html
 
     seen = {}
-    ordered_urls = []
-
-    # Process each episode row individually to prevent matching flags from adjacent episodes
-    rows = re.finditer(
-        r'<div class="col-md-12">(.*?)</div>\s*</div>\s*</div>', search_html, re.DOTALL
-    )
-
-    for row_match in rows:
-        row_html = row_match.group(1)
-
-        # 1. Extract link, season, and episode
-        link_match = re.search(
-            r'<a\s+[^>]*?href="(?:https://aniworld\.to)?(/anime/stream/[^"]+/staffel-(\d+)/episode-(\d+))"[^>]*>',
-            row_html,
-        )
-        if not link_match:
-            continue
-
-        path, season_str, episode_str = link_match.groups()
+    for link, row_html in _feed_rows(search_html):
+        path, season_str, episode_str = link.groups()
         url = f"https://aniworld.to{path}"
-        season = int(season_str)
-        episode = int(episode_str)
-
-        # 2. Extract title
-        title_match = re.search(r"<strong>(.*?)</strong>", row_html, re.DOTALL)
-        import html as html_module
-
-        title = (
-            " ".join(html_module.unescape(title_match.group(1)).split())
-            if title_match
-            else ""
-        )
-
-        # 3. Extract date
-        date_match = re.search(
-            r'<span[^>]*class="[^"]*elementFloatRight[^"]*"[^>]*>(.*?)</span>', row_html
-        )
-        date = date_match.group(1).strip() if date_match else ""
 
         if url not in seen:
+            title_match = re.search(r"<strong>(.*?)</strong>", row_html, re.DOTALL)
+            date_match = re.search(
+                r'<span[^>]*class="[^"]*elementFloatRight[^"]*"[^>]*>(.*?)</span>',
+                row_html,
+            )
             seen[url] = {
-                "title": title,
+                "title": " ".join(html_module.unescape(title_match.group(1)).split())
+                if title_match
+                else "",
                 "url": url,
-                "season": season,
-                "episode": episode,
-                "date": date,
+                "season": int(season_str),
+                "episode": int(episode_str),
+                "date": date_match.group(1).strip() if date_match else "",
                 "languages": [],
             }
-            ordered_urls.append(url)
 
-        # 4. Extract all language flags in this specific row block
         flags = re.finditer(
             r'<img[^>]+(?:src|data-src)="[^"]*?/(\w[\w-]*)\.svg"[^>]*>', row_html
         )
         for flag_match in flags:
             lang = flag_match.group(1)
-            if lang and lang not in seen[url]["languages"]:
+            if lang not in seen[url]["languages"]:
                 seen[url]["languages"].append(lang)
 
-    return [seen[url] for url in ordered_urls]
+    if not seen:
+        logger.error(
+            "The new episodes page of aniworld.to held no episode links; "
+            "its layout has probably changed"
+        )
+        return None
+    return list(seen.values())
 
 
 def _fetch_homepage():
