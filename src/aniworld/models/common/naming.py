@@ -37,7 +37,7 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     base = Path(episode.selected_path)
     if parts:
         base /= parts[0].format(**values)
-    folder = base / parts[1].format(**values) if len(parts) > 1 else base
+    folder = base.joinpath(*(part.format(**values) for part in parts[1:]))
     if "." in filename:
         filename = filename.rsplit(".", 1)[0]
     return base, folder / f"{filename.format(**values)}.{episode._file_extension}"

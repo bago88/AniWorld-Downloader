@@ -193,6 +193,17 @@ def test_new_paths_keep_the_season(model, tmp_path, monkeypatch):
     assert episode._file_extension == "mp4"
 
 
+def test_every_folder_level_is_kept(model, tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "Anime/{title} ({year})/Season {season}/{title} S{season}E{episode}.mkv",
+    )
+    episode = make_episode(model, tmp_path, title="Title [Episode 1100]")
+    folder = tmp_path / "Anime" / "Example (2024)" / "Season 02"
+    assert episode._episode_path == folder / "Example S02E1100.mkv"
+    assert episode._base_folder == tmp_path / "Anime"
+
+
 @pytest.mark.parametrize(
     "template,legacy",
     [
