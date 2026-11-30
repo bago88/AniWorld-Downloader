@@ -199,11 +199,11 @@
     return disks.some((disk) => disk.locations.some((location) => location.size_pending));
   }
 
-  async function load() {
+  async function load(refresh = false) {
     clearTimeout(pollTimer);
     let data;
     try {
-      data = await apiFetch("/api/storage");
+      data = await apiFetch(refresh ? "/api/storage?refresh=1" : "/api/storage");
     } catch (error) {
       compactText.textContent = t("library.storage_failed", "Could not read the disk space.");
       return;
@@ -226,7 +226,7 @@
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       polls = 0;
-      load();
+      load(true);
     });
   }
   load();

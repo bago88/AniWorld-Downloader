@@ -129,8 +129,14 @@ def _cached_disks():
     return value
 
 
-def summary():
-    """Every download disk with its usage and the share each location takes."""
+def summary(refresh=False):
+    """Every download disk with its usage and the share each location takes.
+
+    `refresh` re-reads the disks and measures every folder again; until that
+    is done the last known sizes come back marked as pending.
+    """
+    if refresh:
+        _expire()
     collected = _cached_disks()
     disks = [
         {**disk, "locations": [dict(location) for location in disk["locations"]]}
@@ -138,6 +144,14 @@ def summary():
     ]
     _add_sizes(disks)
     return {**collected, "disks": disks}
+
+
+def _expire():
+    with _cache_lock:
+        _cache.update(at=0.0)
+    with _sizes_lock:
+        for key, (size, _) in _sizes.items():
+            _sizes[key] = (size, 0.0)
 
 
 def clear_cache():
