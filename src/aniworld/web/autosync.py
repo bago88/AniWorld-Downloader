@@ -47,6 +47,10 @@ MIN_TICK_SECONDS = 5
 # How far ahead of now a stored "last run" may be before it is treated as junk
 _CLOCK_SLACK = timedelta(minutes=5)
 
+# A run that could not read the feed did nothing, so it does not count as the
+# last run; it is tried again after this instead of a whole interval later
+RETRY_AFTER_FAILURE = timedelta(minutes=30)
+
 # aniworld tags each row with the flag graphic of its language
 FLAG_TO_LABEL = {
     "german": "German Dub",
@@ -465,8 +469,9 @@ def run_cycle():
                 "queued": 0,
                 "results": [],
             }
+            retry_at = started + RETRY_AFTER_FAILURE
             db.set_autosync_state(
-                last_run=started.isoformat(), last_report=_dump(report)
+                retry_at=retry_at.isoformat(), last_report=_dump(report)
             )
             return report
 
@@ -492,7 +497,9 @@ def run_cycle():
             "queued": sum(1 for row in rows if row["status"] == "queued"),
             "results": rows,
         }
-        db.set_autosync_state(last_run=started.isoformat(), last_report=_dump(report))
+        db.set_autosync_state(
+            last_run=started.isoformat(), retry_at=None, last_report=_dump(report)
+        )
         logger.info(
             "AutoSync finished: %d matched, %d queued",
             report["checked"],
@@ -591,6 +598,16 @@ def _reset_anchor():
 
 def next_run_at():
     """When the next cycle is due, in UTC, or None if the schedule never fires."""
+    upcoming = _scheduled_run()
+    retry_at = _parse(db.get_autosync_state().get("retry_at"))
+    if upcoming is None or retry_at is None:
+        return upcoming
+    if retry_at - _now() > RETRY_AFTER_FAILURE + _CLOCK_SLACK:
+        return upcoming
+    return max(upcoming, retry_at)
+
+
+def _scheduled_run():
     last_run = _parse(db.get_autosync_state().get("last_run"))
     fixed = _fixed_times()
 

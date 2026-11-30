@@ -894,6 +894,32 @@ def test_a_cycle_records_a_failed_fetch(feed):
     assert report["queued"] == 0
 
 
+def test_a_failed_fetch_is_retried_soon_instead_of_a_day_later(feed, monkeypatch):
+    _ran(hours_ago=25)
+    last_run = db.get_autosync_state()["last_run"]
+    feed(None)
+    autosync.run_cycle()
+
+    assert db.get_autosync_state()["last_run"] == last_run
+    assert autosync._due() is False
+    retry = autosync.next_run_at() - autosync._now()
+    assert timedelta(minutes=25) < retry <= autosync.RETRY_AFTER_FAILURE
+
+    later = autosync._now() + autosync.RETRY_AFTER_FAILURE + timedelta(seconds=1)
+    monkeypatch.setattr(autosync, "_now", lambda: later)
+    assert autosync._due() is True
+
+
+def test_a_successful_run_after_a_failure_goes_back_to_the_schedule(feed):
+    feed(None)
+    autosync.run_cycle()
+    feed([])
+    autosync.run_cycle()
+
+    assert db.get_autosync_state()["retry_at"] is None
+    assert autosync.next_run_at() - autosync._now() > timedelta(hours=23)
+
+
 def test_a_cycle_queues_what_it_finds(feed, monkeypatch, downloads):
     (downloads / "german-dub" / "Naruto").mkdir(parents=True)
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
