@@ -1,6 +1,6 @@
 """Disk space of the download locations, for the Library storage card."""
 
-from flask import abort, jsonify
+from flask import abort, jsonify, request
 
 from .. import storage
 from ..settings_store import library_storage_enabled
@@ -13,4 +13,4 @@ def register(bp):
 def library_storage():
     if not library_storage_enabled():
         abort(404)
-    return jsonify(storage.summary())
+    return jsonify(storage.summary(refresh=request.args.get("refresh") == "1"))

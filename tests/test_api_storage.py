@@ -279,6 +279,33 @@ def test_a_size_is_kept_for_half_an_hour(tmp_path, gated_walk, monkeypatch):
     assert len(calls) == 2
 
 
+def test_refresh_measures_again_and_keeps_the_last_size_meanwhile(tmp_path, gated_walk):
+    gate, calls = gated_walk
+    gate.set()
+    storage.location_size(tmp_path)
+    storage.wait_for_sizes()
+    gate.clear()
+
+    storage._expire()
+    assert storage.location_size(tmp_path) == (1234, True)
+    gate.set()
+    storage.wait_for_sizes()
+    assert storage.location_size(tmp_path) == (1234, False)
+    assert len(calls) == 2
+
+
+def test_refresh_rereads_the_disks(client, storage_on, fake_disks, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: calls.append(path) or Usage(1, 1, 0)
+    )
+    client.get("/api/storage")
+    client.get("/api/storage")
+    assert len(calls) == 1
+    client.get("/api/storage?refresh=1")
+    assert len(calls) == 2
+
+
 def test_a_failed_walk_does_not_stay_pending(tmp_path, monkeypatch):
     def broken(root, skip=()):
         raise RuntimeError("boom")
