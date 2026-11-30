@@ -127,7 +127,7 @@ def list_queue():
         ), 400
     limit = min(limit, db.QUEUE_PAGE_MAX)
 
-    items, total = db.get_queue_page(
+    items, total, counts = db.get_queue_page_with_counts(
         status=status,
         search=(args.get("q") or "").strip() or None,
         sort=sort,
@@ -140,7 +140,7 @@ def list_queue():
             "total": total,
             "limit": limit,
             "offset": offset,
-            "counts": db.queue_counts(),
+            "counts": counts,
             "ffmpeg_progress": get_ffmpeg_progress(),
         }
     )

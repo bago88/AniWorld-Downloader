@@ -16,6 +16,41 @@ def test_creating_an_admin_flips_that(monkeypatch):
     assert db.has_any_admin() is True
 
 
+def test_the_admin_check_is_answered_from_memory_once_true(monkeypatch):
+    db.create_user("root", "hunter2hunter2", role="admin")
+    assert db.has_any_admin() is True
+
+    monkeypatch.setattr(db, "session", lambda: pytest.fail("asked the database"))
+    assert db.has_any_admin() is True
+
+
+def test_a_missing_admin_is_asked_again_every_time():
+    assert db.has_any_admin() is False
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role) "
+            "VALUES ('root', '', 'admin')"
+        )
+    assert db.has_any_admin() is True
+
+
+def test_changing_users_forgets_the_remembered_answer(monkeypatch):
+    root = db.create_user("root", "hunter2hunter2", role="admin")
+    bob = db.create_user("bob", "hunter2hunter2")
+    assert db.has_any_admin() is True
+
+    db.update_user_role(bob, "admin")
+    db.delete_user(root)
+    assert db._admin_exists is False
+    assert db.has_any_admin() is True
+
+
+def test_wal_is_switched_on_when_the_database_is_set_up():
+    with db.session() as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert mode.lower() == "wal"
+
+
 def test_a_plain_user_is_not_an_admin():
     db.create_user("bob", "hunter2hunter2")
     assert db.has_any_admin() is False

@@ -566,6 +566,13 @@ def _spread(queue_item, count=60):
             db.set_queue_status(queue_id, "failed")
 
 
+def test_page_and_counts_come_back_together(queue_item):
+    _spread(queue_item)
+    items, total, counts = db.get_queue_page_with_counts(status="failed", limit=5)
+    assert (items, total) == db.get_queue_page(status="failed", limit=5)
+    assert counts == db.queue_counts()
+
+
 def test_a_page_reports_the_total_behind_it(queue_item):
     _spread(queue_item)
     items, total = db.get_queue_page(limit=25)
