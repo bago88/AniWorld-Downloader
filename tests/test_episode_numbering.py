@@ -205,6 +205,41 @@ def test_every_folder_level_is_kept(model, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "year,imdb,folder",
+    [
+        (None, None, "Example"),
+        ("", None, "Example"),
+        ("2024", None, "Example (2024)"),
+        (None, "tt123", "Example [imdbid-tt123]"),
+    ],
+)
+def test_missing_metadata_leaves_no_placeholders(
+    model, tmp_path, monkeypatch, year, imdb, folder
+):
+    monkeypatch.delenv("ANIWORLD_NAMING_TEMPLATE", raising=False)
+    episode = make_episode(model, tmp_path, title="Title [Episode 1100]")
+    episode.series.release_year = year
+    episode.series.imdb = imdb
+    expected = tmp_path / folder / "Season 02" / "Example S02E1100.mkv"
+    assert episode._episode_path == expected
+
+
+@pytest.mark.usefixtures("untagged_downloads")
+def test_folders_named_with_none_are_still_used(model, tmp_path, monkeypatch):
+    monkeypatch.delenv("ANIWORLD_NAMING_TEMPLATE", raising=False)
+    old = (
+        tmp_path / "Example (None) [imdbid-None]" / "Season 02" / "Example S02E062.mkv"
+    )
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"existing")
+    episode = make_episode(model, tmp_path)
+    episode.series.release_year = None
+    episode.series.imdb = None
+    assert episode._episode_path == old
+    assert episode._base_folder == tmp_path / "Example (None) [imdbid-None]"
+
+
+@pytest.mark.parametrize(
     "template,legacy",
     [
         (
