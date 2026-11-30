@@ -261,6 +261,32 @@ def _proxy_options():
     }
 
 
+# Most handlers wait on a scraped site, so waitress' own default of 4 is used
+# up by one title page (seasons, episodes, posters) and the queue poll stalls.
+DEFAULT_WEB_THREADS = 8
+MAX_WEB_THREADS = 64
+
+
+def _thread_count():
+    """Worker threads for waitress, from ANIWORLD_WEB_THREADS."""
+    raw = os.getenv("ANIWORLD_WEB_THREADS", "").strip()
+    if not raw:
+        return DEFAULT_WEB_THREADS
+    try:
+        threads = int(raw)
+    except ValueError:
+        threads = 0
+    if not 1 <= threads <= MAX_WEB_THREADS:
+        logger.warning(
+            "ANIWORLD_WEB_THREADS=%s is not a number from 1 to %d, using %d",
+            raw,
+            MAX_WEB_THREADS,
+            DEFAULT_WEB_THREADS,
+        )
+        return DEFAULT_WEB_THREADS
+    return threads
+
+
 def start_web_ui(
     host="127.0.0.1",
     port=DEFAULT_PORT,
@@ -298,4 +324,4 @@ def start_web_ui(
     else:
         from waitress import serve
 
-        serve(app, host=host, port=port, **_proxy_options())
+        serve(app, host=host, port=port, threads=_thread_count(), **_proxy_options())

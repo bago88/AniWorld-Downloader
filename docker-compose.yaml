@@ -75,6 +75,9 @@ services:
     #   ANIWORLD_WEB_BASE_URL: ""
     #   ANIWORLD_WEB_TRUSTED_PROXY: ""
 
+    #   # Web server: requests answered at once (1-64, default 8)
+    #   ANIWORLD_WEB_THREADS: "8"
+
     #   # CA bundle overrides
     #   # Keep unset to use the default bundle.
     #   REQUESTS_CA_BUNDLE: ""
