@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from aniworld.models import AniworldEpisode, SerienstreamEpisode
-from aniworld.models.common import naming
+from aniworld.models.common import common, naming
 
 RENDERED = "Example (2025-2026) [imdbid-tt100]"
 TEMPLATE = (
@@ -21,12 +21,11 @@ def episode(request, tmp_path, monkeypatch):
     else:
         cls, base = SerienstreamEpisode, "https://serienstream.to/serie/example"
 
-    def make(year="2025-2026", imdb="tt100"):
+    def make(year="2025-2026", imdb="tt100", series=None):
         return cls(
             f"{base}/staffel-1/episode-13",
-            series=SimpleNamespace(
-                title_cleaned="Example", release_year=year, imdb=imdb
-            ),
+            series=series
+            or SimpleNamespace(title_cleaned="Example", release_year=year, imdb=imdb),
             season=SimpleNamespace(season_number=1),
             episode_number=13,
             title_de="Titel",
@@ -127,7 +126,9 @@ def update_years(monkeypatch):
 
 
 def _download_start(episode):
-    with naming.series_folder_for_download(episode):
+    with naming.SeriesFolderHold(episode) as series_folder:
+        series_folder.hold()
+        series_folder.update_years()
         return episode._episode_path.parent.parent
 
 
@@ -145,6 +146,18 @@ def test_a_download_renames_the_folder_to_the_current_range(
     assert (tmp_path / RENDERED / "Season 01" / "Example S01E001.mkv").exists()
 
 
+def test_a_waiting_episode_follows_the_renamed_folder(episode, tmp_path, update_years):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    waiting = episode()
+    assert _series_folder_of(waiting) == old
+
+    assert _download_start(episode()) == tmp_path / RENDERED
+    with naming.SeriesFolderHold(waiting) as series_folder:
+        series_folder.hold()
+        assert _series_folder_of(waiting) == tmp_path / RENDERED
+    assert not old.exists()
+
+
 def test_working_out_a_path_never_renames(episode, tmp_path, update_years):
     old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
     assert _series_folder_of(episode()) == old
@@ -152,11 +165,24 @@ def test_working_out_a_path_never_renames(episode, tmp_path, update_years):
 
 
 def test_a_folder_another_download_writes_to_is_left_alone(
-    episode, tmp_path, update_years, monkeypatch
+    episode, tmp_path, update_years
 ):
     old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
-    monkeypatch.setitem(naming._folders_in_use, str(old), 1)
-    assert _download_start(episode()) == old
+    with naming.SeriesFolderHold(episode()) as other:
+        other.hold()
+        assert _download_start(episode()) == old
+    assert not naming._series_in_download
+
+
+def test_another_spelling_of_the_download_path_is_the_same_folder(
+    episode, tmp_path, update_years
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    other = episode()
+    other.selected_path = tmp_path / old.name / ".."
+    with naming.SeriesFolderHold(other) as series_folder:
+        series_folder.hold()
+        assert _download_start(episode()) == old
 
 
 @pytest.mark.parametrize(
@@ -181,6 +207,76 @@ def test_without_the_opt_in_a_download_keeps_the_old_name(episode, tmp_path):
 
 
 def test_sites_without_a_series_folder_still_download(update_years):
-    with naming.series_folder_for_download(SimpleNamespace()):
-        pass
-    assert not naming._folders_in_use
+    with naming.SeriesFolderHold(SimpleNamespace()) as series_folder:
+        series_folder.hold()
+        series_folder.update_years()
+    assert not naming._series_in_download
+
+
+@pytest.fixture
+def downloading(monkeypatch):
+    """Run the real download loop with one provider and no media binaries."""
+    monkeypatch.setattr(common, "platform", SimpleNamespace(system=lambda: "Linux"))
+
+    def prepare(item, stream_url="https://example.test/video.m3u8"):
+        monkeypatch.setattr(type(item), "provider_attempt_order", lambda self: ("VOE",))
+        monkeypatch.setattr(type(item), "stream_url", stream_url)
+
+        def download(stream_url, temp_full, *args):
+            temp_full.write_bytes(b"downloaded video")
+
+        monkeypatch.setattr(common, "_download_full_stream", download)
+        return item
+
+    return prepare
+
+
+def test_a_metadata_error_before_saving_is_retried(
+    episode, tmp_path, update_years, downloading
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    failures = iter([OSError("connection reset")])
+
+    class FlakySeries:
+        title_cleaned = "Example"
+        imdb = "tt100"
+
+        @property
+        def release_year(self):
+            for error in failures:
+                raise error
+            return "2025-2026"
+
+    item = downloading(episode(series=FlakySeries()))
+    item.download()
+    assert not old.exists()
+    assert item._episode_path.read_bytes() == b"downloaded video"
+    assert item._episode_path.parent.parent == tmp_path / RENDERED
+
+
+def test_an_episode_on_disk_does_not_rename_the_folder(
+    episode, tmp_path, update_years, downloading, monkeypatch
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    monkeypatch.setattr(
+        common,
+        "check_downloaded",
+        lambda path: {"exists": True, "video_langs": {"und"}, "audio_langs": {"deu"}},
+    )
+    downloading(episode()).download()
+    assert old.exists()
+
+
+def test_a_download_without_a_stream_does_not_rename_the_folder(
+    episode, tmp_path, update_years, downloading
+):
+    old = _folder(tmp_path, "Example (2025-2025) [imdbid-tt100]")
+    (old / "Example S01E001.mkv").write_bytes(b"video")
+
+    def no_stream(self):
+        raise RuntimeError("no stream")
+
+    item = downloading(episode(), stream_url=property(no_stream))
+    with pytest.raises(RuntimeError):
+        item.download()
+    assert old.exists()

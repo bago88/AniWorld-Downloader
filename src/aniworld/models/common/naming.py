@@ -5,11 +5,11 @@ import re
 import threading
 import time
 from collections import Counter
-from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 from ...config import NAMING_TEMPLATE, logger
-from .common import clean_title
+from .common import _reset_naming_cache, clean_title
 from .numbering import (
     downloaded_episode_owners,
     episode_file_matches_source,
@@ -30,17 +30,21 @@ def _template_values(episode, number, padding=3):
     }
 
 
+def _braced(text, keys):
+    """Turn %key% placeholders into {key} format fields."""
+    for key in keys:
+        text = text.replace(f"%{key}%", f"{{{key}}}")
+    return text
+
+
 def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     """Render the existing AniWorld/SerienStream template with one episode number."""
     template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
     values = _template_values(episode, number, padding)
     folders, _, filename = template.rpartition("/")
-    for key in values:
-        placeholder = f"%{key}%"
-        replacement = f"{{{key}}}"
-        filename = filename.replace(placeholder, replacement)
-        if not legacy_folders:
-            folders = folders.replace(placeholder, replacement)
+    filename = _braced(filename, values)
+    if not legacy_folders:
+        folders = _braced(folders, values)
     parts = folders.split("/") if "/" in template else []
     base = Path(episode.selected_path)
     if parts:
@@ -179,8 +183,7 @@ def existing_numbered_episode_path(episode):
 
 def template_path(root, template, values, *, is_series, movie_folder=True):
     """Format all path components, keeping metadata inside each component."""
-    for key in values:
-        template = template.replace(f"%{key}%", f"{{{key}}}")
+    template = _braced(template, values)
     values = {key: clean_title(str(value or "")) for key, value in values.items()}
     parts = template.split("/")
     if not is_series:
@@ -208,8 +211,8 @@ def template_path(root, template, values, *, is_series, movie_folder=True):
 UPDATE_FOLDER_YEARS_ENV = "ANIWORLD_UPDATE_FOLDER_YEARS"
 _PARTIAL_MARKERS = (".temp_", ".hls_", ".hlswork", ".hanime_hls")
 _PARTIAL_STEMS = (".new", ".convert", ".seg")
-_folders_in_use = Counter()
-_folders_lock = threading.Lock()
+_series_in_download = Counter()
+_series_lock = threading.Lock()
 
 
 def update_folder_years_enabled():
@@ -217,60 +220,90 @@ def update_folder_years_enabled():
     return os.getenv(UPDATE_FOLDER_YEARS_ENV) == "1"
 
 
-@contextmanager
-def series_folder_for_download(episode):
-    """Hold the series folder for one download, renaming it first if it is stale.
+class SeriesFolderHold:
+    """Keeps the series folder of one download from being renamed by another.
 
-    The rename only happens here, right before something is saved, and never
-    while another download of this process is writing into the folder.
+    A download calls hold() at the start of every attempt, before it looks at
+    what is on disk, and update_years() once it is sure to save something.
     """
-    with _folders_lock:
-        if _rename_stale_series_folder(episode):
-            # The episode remembered its paths under the old name
-            episode.selected_path = episode.selected_path
-        # Other sites share this download path without a series folder
-        folder = getattr(episode, "_base_folder", None)
-        folder = str(folder) if folder else None
-        if folder:
-            _folders_in_use[folder] += 1
-    try:
-        yield
-    finally:
-        if folder:
-            with _folders_lock:
-                _folders_in_use[folder] -= 1
-                if not _folders_in_use[folder]:
-                    del _folders_in_use[folder]
+
+    def __init__(self, episode):
+        self.episode = episode
+        self.series = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        if self.series is None:
+            return
+        with _series_lock:
+            _series_in_download[self.series.key] -= 1
+            if not _series_in_download[self.series.key]:
+                del _series_in_download[self.series.key]
+
+    def hold(self):
+        if self.series is None:
+            series = _renamable_series(self.episode)
+            if series is None:
+                return
+            with _series_lock:
+                _series_in_download[series.key] += 1
+            self.series = series
+        # Another download may have renamed the folder this episode remembered
+        if not Path(self.episode._base_folder).is_dir():
+            _reset_naming_cache(self.episode)
+
+    def update_years(self):
+        if self.series is None:
+            return
+        with _series_lock:
+            if _series_in_download[self.series.key] > 1:
+                return
+            renamed = _rename_stale_series_folder(self.series)
+        if renamed:
+            _reset_naming_cache(self.episode)
 
 
-def _rename_stale_series_folder(episode):
+class _Series(NamedTuple):
+    root: Path
+    part: str
+    values: dict
+    key: tuple
+
+
+def _renamable_series(episode):
+    """The series folder parts of an AniWorld or SerienStream episode."""
     template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-    # Only AniWorld and SerienStream episodes render this series template
     if (
         not update_folder_years_enabled()
         or "/" not in template
         or not hasattr(episode, "season_episode_number")
     ):
-        return False
-    part = template.rpartition("/")[0].split("/")[0]
-    for key in ("title", "year", "imdbid", "language"):
-        part = part.replace(f"%{key}%", f"{{{key}}}")
+        return None
     values = _template_values(episode, 1)
+    part = _braced(template.rpartition("/")[0], values).split("/")[0]
     if not values["imdbid"] or "{imdbid}" not in part or "{year}" not in part:
-        return False
+        return None
     root = Path(episode.selected_path)
-    rendered = root / part.format(**values)
+    pattern = _series_pattern(part, values)
+    key = (os.path.normcase(os.path.realpath(root)), pattern.pattern)
+    return _Series(root, part, values, key)
+
+
+def _rename_stale_series_folder(series):
+    rendered = series.root / series.part.format(**series.values)
     try:
         if rendered.exists():
             return False
         _folder_cache.clear()
-        existing = _existing_series_folder(root, part, values)
-        if existing is None or str(existing) in _folders_in_use:
+        existing = _existing_series_folder(series.root, series.part, series.values)
+        if existing is None:
             return False
-        years = _series_pattern(part, values).fullmatch(existing.name)["years"]
-        if not _extends(years, str(values["year"])) or _has_unfinished_download(
-            existing
-        ):
+        years = _series_pattern(series.part, series.values).fullmatch(existing.name)
+        if not _extends(years["years"], str(series.values["year"])):
+            return False
+        if _has_unfinished_download(existing):
             return False
         existing.rename(rendered)
     except OSError as exc:
@@ -284,9 +317,11 @@ def _rename_stale_series_folder(episode):
 
 def _extends(old, new):
     """Whether the new year range starts the same and ends later."""
-    old_start, _, old_end = old.partition("-")
-    new_start, _, new_end = new.partition("-")
-    return old_start == new_start and (new_end or new_start) > (old_end or old_start)
+    if not re.fullmatch(_YEARS, new):
+        return False
+    old_end, old_start = _year_span(old)
+    new_end, new_start = _year_span(new)
+    return old_start == new_start and new_end > old_end
 
 
 def _has_unfinished_download(folder):

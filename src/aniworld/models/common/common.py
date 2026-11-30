@@ -1303,13 +1303,13 @@ def _download_full_stream(
 
 def download(self):
     """Download required audio/video streams for an episode (AniWorld + serienstream.to) with retry logic."""
-    from .naming import series_folder_for_download
+    from .naming import SeriesFolderHold
 
-    with series_folder_for_download(self):
-        return _download(self)
+    with SeriesFolderHold(self) as series_folder:
+        return _download(self, series_folder)
 
 
-def _download(self):
+def _download(self, series_folder):
     if platform.system() == "Windows":
         manager = DependencyManager()
         manager.fetch_binary("ffmpeg")
@@ -1335,6 +1335,7 @@ def _download(self):
             try:
                 _reset_provider_resolution_cache(self)
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
+                series_folder.hold()
                 check = check_downloaded(self._episode_path)
                 input_kwargs = {
                     "reconnect": 1,
@@ -1387,6 +1388,7 @@ def _download(self):
                     return
 
                 stream_url = self.stream_url
+                series_folder.update_years()
                 # Some hosters disguise HLS segments as images. FFmpeg needs
                 # these extensions allowed when fetching an m3u8 source.
                 if ".m3u8" in (stream_url or "").split("?", 1)[0].lower():
