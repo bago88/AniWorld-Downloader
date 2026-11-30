@@ -104,6 +104,7 @@
       "queue.status.failed": "Fehler",
       "queue.status.cancelled": "Abgebrochen",
       "queue.status.stopping": "Stoppt nach dieser Episode",
+      "queue.status.partly_failed": "Fertig, {failed} von {total} fehlgeschlagen",
       "queue.force_cancel": "Sofort abbrechen",
       "queue.took": "hat {time} gedauert",
       "queue.active_for": "läuft seit {time}",

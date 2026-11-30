@@ -54,6 +54,16 @@
     return item.status === "running" && Boolean(item.cancel_requested);
   }
 
+  // A completed item that still lists errors finished with some episodes failed
+  function partlyFailedCount(item) {
+    if (item.status !== "completed") return 0;
+    try {
+      return JSON.parse(item.errors || "[]").length;
+    } catch (e) {
+      return 0;
+    }
+  }
+
   function progressPercent(item, ffmpeg) {
     const count = item.total_episodes || 1;
     const done = item.current_episode || 0;
@@ -176,7 +186,7 @@
           title="${label}" aria-label="${label}">&times;</button>`
       );
     } else {
-      if (item.status === "failed" || item.status === "cancelled") {
+      if (["failed", "cancelled"].includes(item.status) || partlyFailedCount(item)) {
         buttons.push(
           `<button class="icon-btn" data-action="retry" data-id="${item.id}" title="${t("common.retry", "Retry")}">&#8635;</button>`
         );
@@ -198,10 +208,16 @@
         : "";
 
     const stopping = isStopping(item);
-    const pill = stopping ? "status-cancelled" : `status-${item.status}`;
-    const label = stopping
-      ? t("queue.status.stopping", "Stopping after this episode")
-      : statusLabel(item.status);
+    const failed = partlyFailedCount(item);
+    const pill = stopping || failed ? "status-cancelled" : `status-${item.status}`;
+    let label = statusLabel(item.status);
+    if (stopping) label = t("queue.status.stopping", "Stopping after this episode");
+    else if (failed) {
+      label = t("queue.status.partly_failed", "Done, {failed} of {total} failed", {
+        failed,
+        total: item.total_episodes
+      });
+    }
 
     return `
       <div class="queue-item" data-item="${item.id}">

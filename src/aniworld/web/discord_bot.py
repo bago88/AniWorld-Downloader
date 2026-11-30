@@ -75,6 +75,9 @@ TRANSLATIONS = {
         "available_dm": "✅ Your request **{title}** has finished downloading and is now available.",
         "available_title": "{title} is now available!",
         "available_desc": "**{title}** ({language}) has finished downloading and is now available.",
+        "partial_dm": "⚠️ Your request **{title}** has finished downloading, but {failed} of {total} episodes failed.",
+        "partial_title": "{title} is partly available",
+        "partial_desc": "**{title}** ({language}) has finished downloading, {failed} of {total} episodes failed.",
         "type_movie": "Movie",
         "type_series": "Series",
         "lang_german": "German",
@@ -120,6 +123,9 @@ TRANSLATIONS = {
         "available_dm": "✅ Deine Anfrage **{title}** ist fertig heruntergeladen und jetzt verfügbar.",
         "available_title": "{title} ist jetzt verfügbar!",
         "available_desc": "**{title}** ({language}) wurde fertig heruntergeladen und ist jetzt verfügbar.",
+        "partial_dm": "⚠️ Deine Anfrage **{title}** ist fertig heruntergeladen, aber {failed} von {total} Episoden sind fehlgeschlagen.",
+        "partial_title": "{title} ist teilweise verfügbar",
+        "partial_desc": "**{title}** ({language}) wurde fertig heruntergeladen, {failed} von {total} Episoden sind fehlgeschlagen.",
         "type_movie": "Film",
         "type_series": "Serie",
         "lang_german": "Deutsch",
@@ -223,26 +229,49 @@ def _enqueue(title, url, media_type, language, provider, requester, requester_id
 # ---------------------------------------------------------------------------
 # Completion notice (called from the queue worker thread)
 # ---------------------------------------------------------------------------
-def notify_completed(title, media_type, language, discord_user_id):
-    """Schedule a DM (and optional announcement) on the bot's own event loop."""
+def notify_completed(title, media_type, language, discord_user_id, failed=0, total=1):
+    """Schedule a DM (and optional announcement) on the bot's own event loop.
+
+    `failed` episodes out of `total` turn the notice into a partial one.
+    """
     with _lock:
         loop, client, config = _state["loop"], _state["client"], _state["config"]
     if not (loop and client and loop.is_running()):
         return
+    messages = _completion_messages(config, title, language, failed, total)
     try:
         asyncio.run_coroutine_threadsafe(
-            _announce(client, config, title, media_type, language, discord_user_id),
+            _announce(client, config, messages, media_type, language, discord_user_id),
             loop,
         )
     except Exception as exc:
         logger.info("Discord: could not schedule completion notice: %s", exc)
 
 
-async def _announce(client, config, title, media_type, language, user_id):
+def _completion_messages(config, title, language, failed, total):
+    """The DM, embed title, embed text and embed colour for a finished request."""
+    if failed:
+        counts = {"failed": failed, "total": total}
+        return (
+            t(config, "partial_dm", title=title, **counts),
+            t(config, "partial_title", title=title),
+            t(config, "partial_desc", title=title, language=language, **counts),
+            0xF59E0B,
+        )
+    return (
+        t(config, "available_dm", title=title),
+        t(config, "available_title", title=title),
+        t(config, "available_desc", title=title, language=language),
+        0x22C55E,
+    )
+
+
+async def _announce(client, config, messages, media_type, language, user_id):
+    dm, embed_title, embed_text, colour = messages
     if user_id:
         try:
             user = await client.fetch_user(int(user_id))
-            await user.send(t(config, "available_dm", title=title))
+            await user.send(dm)
         except Exception as exc:
             logger.info("Discord: could not DM requester on completion: %s", exc)
 
@@ -253,11 +282,7 @@ async def _announce(client, config, title, media_type, language, user_id):
         channel = client.get_channel(int(channel_id)) or await client.fetch_channel(
             int(channel_id)
         )
-        embed = discord.Embed(
-            title=t(config, "available_title", title=title),
-            description=t(config, "available_desc", title=title, language=language),
-            color=0x22C55E,
-        )
+        embed = discord.Embed(title=embed_title, description=embed_text, color=colour)
         type_key = "type_movie" if media_type == "movie" else "type_series"
         embed.add_field(
             name=t(config, "f_type"), value=t(config, type_key), inline=True

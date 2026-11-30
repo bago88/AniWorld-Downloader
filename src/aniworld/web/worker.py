@@ -208,24 +208,35 @@ def _process(item):
             return status
 
     db.update_queue_progress(queue_id, len(entries), "")
+    # Some failed episodes still leave the rest on disk. The item stays
+    # "completed" and its error list is what marks it as partly failed.
     status = "failed" if errors and len(errors) == len(entries) else "completed"
     db.set_queue_status(queue_id, status)
+    if status == "completed" and errors:
+        logger.warning(
+            "Queue item %s finished, %s of %s episodes failed",
+            queue_id,
+            len(errors),
+            len(entries),
+        )
 
     if status == "completed" and item.get("source") == "discord":
-        _notify_discord(item)
+        _notify_discord(item, failed=len(errors))
     return status
 
 
-def _notify_discord(item):
+def _notify_discord(item, failed=0):
     try:
         from .discord_bot import notify_completed
 
-        media_type = "movie" if int(item.get("total_episodes") or 1) <= 1 else "series"
+        total = int(item.get("total_episodes") or 1)
         notify_completed(
             item.get("title") or "Unknown",
-            media_type,
+            "movie" if total <= 1 else "series",
             item.get("language") or "",
             item.get("discord_user_id"),
+            failed=failed,
+            total=total,
         )
     except Exception as exc:
         logger.info("Discord completion notice skipped: %s", exc)
