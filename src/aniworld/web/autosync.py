@@ -18,6 +18,7 @@ the episodes the feed actually announced, for people who have gaps on purpose.
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from ..config import LANG_CODE_MAP, LANG_KEY_MAP, LANG_LABELS
@@ -46,6 +47,13 @@ MIN_TICK_SECONDS = 5
 
 # How far ahead of now a stored "last run" may be before it is treated as junk
 _CLOCK_SLACK = timedelta(minutes=5)
+
+# Season pages of one series fetched at the same time
+SEASON_PAGE_READERS = 6
+
+# A run that could not read the feed did nothing, so it does not count as the
+# last run; it is tried again after this instead of a whole interval later
+RETRY_AFTER_FAILURE = timedelta(minutes=30)
 
 # aniworld tags each row with the flag graphic of its language
 FLAG_TO_LABEL = {
@@ -228,7 +236,9 @@ def find_candidates():
     """
     episodes = fetch_new_episodes()
     if episodes is None:
-        raise RuntimeError("Could not fetch the newest episodes from aniworld.to")
+        raise RuntimeError(
+            "Could not read the newest episodes from aniworld.to, see the log."
+        )
 
     folders = _library_folders()
     excluded = db.excluded_series_urls()
@@ -301,10 +311,40 @@ def episodes_in_folder(folder):
     return set(episode_files_in_folder(folder))
 
 
-def _missing_episodes(series, have, *, ambiguous_urls=None):
-    """Episode URLs of a series that are not in this copy yet."""
+def _listed_languages(season, episode):
+    """Languages the season page shows for an episode, empty when it shows none.
+
+    AniWorld keys its rows by episode URL, SerienStream by episode number.
+    """
+    rows = getattr(season, "episode_languages", None) or {}
+    if episode.url in rows:
+        return rows[episode.url]
+    number = getattr(episode, "season_episode_number", None)
+    return rows.get(episode.episode_number if number is None else number, ())
+
+
+def _load_season_pages(seasons):
+    """Fetch the season pages side by side instead of one after another."""
+    if len(seasons) < 2:
+        return
+    with ThreadPoolExecutor(SEASON_PAGE_READERS) as pool:
+        list(pool.map(lambda season: season.episodes, seasons))
+
+
+def _missing_episodes(series, have, *, language=None, ambiguous_urls=None):
+    """Episode URLs of a series that are not in this copy yet.
+
+    With a language, episodes the season page lists only in other languages
+    are left out: queued anyway they would fail, and be queued again next run.
+    """
+    seasons = series.seasons
+    if not seasons:
+        # A real series always has at least one; an empty list means the page
+        # did not parse, and "up to date" would hide that
+        raise RuntimeError("The series page lists no seasons.")
+    _load_season_pages(seasons)
     missing = []
-    for season in series.seasons:
+    for season in seasons:
         episodes = season.episodes
         ambiguous = set()
         downloaded_urls = set(
@@ -314,6 +354,9 @@ def _missing_episodes(series, have, *, ambiguous_urls=None):
         )
         for episode in episodes:
             if episode.url in downloaded_urls:
+                continue
+            listed = _listed_languages(season, episode)
+            if language and listed and language not in listed:
                 continue
             if episode.url not in ambiguous:
                 missing.append(episode.url)
@@ -403,7 +446,9 @@ def _handle(candidate, provider_name):
         ]
         missing = _announced_episodes(valid_urls, have, ambiguous_urls=ambiguous)
     else:
-        missing = _missing_episodes(series, have, ambiguous_urls=ambiguous)
+        missing = _missing_episodes(
+            series, have, language=language, ambiguous_urls=ambiguous
+        )
         # Filter out episodes that are in the feed but lack the required language
         feed_episodes = candidate.get("new_episodes_with_langs", {})
         missing = [
@@ -459,8 +504,9 @@ def run_cycle():
                 "queued": 0,
                 "results": [],
             }
+            retry_at = started + RETRY_AFTER_FAILURE
             db.set_autosync_state(
-                last_run=started.isoformat(), last_report=_dump(report)
+                retry_at=retry_at.isoformat(), last_report=_dump(report)
             )
             return report
 
@@ -486,7 +532,9 @@ def run_cycle():
             "queued": sum(1 for row in rows if row["status"] == "queued"),
             "results": rows,
         }
-        db.set_autosync_state(last_run=started.isoformat(), last_report=_dump(report))
+        db.set_autosync_state(
+            last_run=started.isoformat(), retry_at=None, last_report=_dump(report)
+        )
         logger.info(
             "AutoSync finished: %d matched, %d queued",
             report["checked"],
@@ -585,6 +633,16 @@ def _reset_anchor():
 
 def next_run_at():
     """When the next cycle is due, in UTC, or None if the schedule never fires."""
+    upcoming = _scheduled_run()
+    retry_at = _parse(db.get_autosync_state().get("retry_at"))
+    if upcoming is None or retry_at is None:
+        return upcoming
+    if retry_at - _now() > RETRY_AFTER_FAILURE + _CLOCK_SLACK:
+        return upcoming
+    return max(upcoming, retry_at)
+
+
+def _scheduled_run():
     last_run = _parse(db.get_autosync_state().get("last_run"))
     fixed = _fixed_times()
 

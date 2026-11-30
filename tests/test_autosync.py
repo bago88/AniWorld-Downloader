@@ -911,6 +911,32 @@ def test_a_cycle_records_a_failed_fetch(feed):
     assert report["queued"] == 0
 
 
+def test_a_failed_fetch_is_retried_soon_instead_of_a_day_later(feed, monkeypatch):
+    _ran(hours_ago=25)
+    last_run = db.get_autosync_state()["last_run"]
+    feed(None)
+    autosync.run_cycle()
+
+    assert db.get_autosync_state()["last_run"] == last_run
+    assert autosync._due() is False
+    retry = autosync.next_run_at() - autosync._now()
+    assert timedelta(minutes=25) < retry <= autosync.RETRY_AFTER_FAILURE
+
+    later = autosync._now() + autosync.RETRY_AFTER_FAILURE + timedelta(seconds=1)
+    monkeypatch.setattr(autosync, "_now", lambda: later)
+    assert autosync._due() is True
+
+
+def test_a_successful_run_after_a_failure_goes_back_to_the_schedule(feed):
+    feed(None)
+    autosync.run_cycle()
+    feed([])
+    autosync.run_cycle()
+
+    assert db.get_autosync_state()["retry_at"] is None
+    assert autosync.next_run_at() - autosync._now() > timedelta(hours=23)
+
+
 def test_a_cycle_queues_what_it_finds(feed, monkeypatch, downloads):
     (downloads / "german-dub" / "Naruto").mkdir(parents=True)
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
@@ -1073,3 +1099,122 @@ def test_the_notice_disappears_once_separation_is_on(client, monkeypatch):
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
     body = client.get("/autosync").get_data(as_text=True)
     assert "autosync.mixed_languages" not in body
+
+
+# ---------------------------------------------------------------------------
+# Episodes not out in this copy's language yet
+#
+# Queued anyway they fail at download time and come back on every run.
+# ---------------------------------------------------------------------------
+def _aniworld_row(number, *flags):
+    url = f"/anime/stream/naruto/staffel-1/episode-{number}"
+    images = "".join(
+        f'<img class="flag" src="/public/img/{flag}.svg">' for flag in flags
+    )
+    return f"""
+        <tr itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
+          <td><meta itemprop="episodeNumber" content="{number}">
+            <a itemprop="url" href="{url}">Folge {number}</a></td>
+          <td><a href="{url}"><strong>Folge</strong> - <span>Episode {number}</span></a></td>
+          <td class="editFunctions"><a href="{url}">{images}</a></td>
+        </tr>"""
+
+
+def _aniworld_series(*rows):
+    from aniworld.models import AniworldSeason
+
+    season = AniworldSeason("https://aniworld.to/anime/stream/naruto/staffel-1")
+    season._AniworldSeason__html = "".join(rows)
+    return SimpleNamespace(seasons=[season])
+
+
+def test_episodes_not_out_in_the_language_are_not_queued():
+    series = _aniworld_series(
+        _aniworld_row(1, "german", "japanese-german"),
+        _aniworld_row(2, "german", "japanese-german"),
+        _aniworld_row(3, "japanese-german"),
+        _aniworld_row(4, "japanese-german"),
+    )
+    missing = autosync._missing_episodes(series, {(1, 1)}, language="German Dub")
+    assert missing == [f"{EP}2"]
+
+
+def test_an_episode_without_flags_is_still_queued():
+    """No flags means the page did not say, which is not the same as no dub."""
+    series = _aniworld_series(_aniworld_row(1), _aniworld_row(2, "japanese-german"))
+    missing = autosync._missing_episodes(series, set(), language="German Dub")
+    assert missing == [f"{EP}1"]
+
+
+def test_without_a_language_every_missing_episode_is_queued():
+    series = _aniworld_series(_aniworld_row(1, "german"), _aniworld_row(2))
+    assert autosync._missing_episodes(series, set()) == [f"{EP}1", f"{EP}2"]
+
+
+def test_serienstream_rows_are_matched_by_episode_number():
+    from aniworld.models import SerienstreamSeason
+
+    def row(number, flag):
+        return (
+            f'<tr class="episode-row" '
+            f"onclick=\"window.location='/serie/naruto/staffel-1/episode-{number}'\">"
+            f'<td><strong class="episode-title-ger">Folge</strong>'
+            f'<span class="episode-title-eng">Episode {number}</span>'
+            f'<svg class="svg-flag-{flag}"></svg></td></tr>'
+        )
+
+    season = SerienstreamSeason("https://serienstream.to/serie/naruto/staffel-1")
+    season._SerienstreamSeason__html = row(1, "german") + row(2, "english")
+    missing = autosync._missing_episodes(
+        SimpleNamespace(seasons=[season]), set(), language="German Dub"
+    )
+    assert [url.rsplit("/", 1)[1] for url in missing] == ["episode-1"]
+
+
+def test_the_copy_language_is_passed_on_in_full_mode(monkeypatch, german_folder):
+    seen = {}
+
+    def missing(series, have, **kwargs):
+        seen.update(kwargs)
+        return []
+
+    monkeypatch.setattr(autosync, "_missing_episodes", missing)
+    autosync._handle(
+        candidate(german_folder, {"German Dub"}, lang_folder="german-dub"), "VOE"
+    )
+    assert seen["language"] == "German Dub"
+
+
+def test_season_pages_are_loaded_side_by_side():
+    import threading
+
+    both_loading = threading.Barrier(2, timeout=5)
+
+    class Season:
+        loaded = False
+
+        @property
+        def episodes(self):
+            if not self.loaded:
+                both_loading.wait()
+                self.loaded = True
+            return []
+
+    series = SimpleNamespace(seasons=[Season(), Season()])
+    assert autosync._missing_episodes(series, set()) == []
+
+
+def test_a_season_page_that_fails_to_load_fails_the_series():
+    class Season:
+        def __init__(self, broken):
+            self.broken = broken
+
+        @property
+        def episodes(self):
+            if self.broken:
+                raise RuntimeError("aniworld.to answered HTTP 503")
+            return []
+
+    series = SimpleNamespace(seasons=[Season(False), Season(True)])
+    with pytest.raises(RuntimeError, match="503"):
+        autosync._missing_episodes(series, set())

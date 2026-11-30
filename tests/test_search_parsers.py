@@ -243,3 +243,65 @@ def test_a_failed_feed_fetch_returns_nothing(monkeypatch):
 
     monkeypatch.setattr(search.GLOBAL_SESSION, "get", explode)
     assert search.fetch_new_episodes() is None
+
+
+@pytest.fixture
+def feed_page(monkeypatch):
+    """Serve the given markup as the new-episodes page."""
+    seen = {}
+
+    def use(text):
+        class Response:
+            def raise_for_status(self):
+                return None
+
+        Response.text = text
+
+        def get(*args, **kwargs):
+            seen.update(kwargs)
+            return Response()
+
+        monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
+        return seen
+
+    return use
+
+
+def test_the_feed_is_fetched_with_a_timeout(feed_page):
+    request = feed_page(fixture("aniworld_new_episodes.html"))
+    search.fetch_new_episodes()
+    assert request["timeout"]
+
+
+def test_a_feed_with_different_nesting_is_still_read(feed_page):
+    """The rows are found by their episode links, not by how many divs wrap them."""
+    feed_page(
+        """<section class="newEpisodeList"><ul>
+        <li><span><a href="/anime/stream/one-piece/staffel-23/episode-23">
+            <strong>One Piece</strong></a></span>
+            <img class="flag" data-src="/public/img/german.svg"></li>
+        <li><a href="https://aniworld.to/anime/stream/naruto/staffel-1/episode-5">
+            <strong>Naruto</strong></a>
+            <img class="flag" data-src="/public/img/japanese-german.svg"></li>
+        </ul></section>
+        <footer><a href="/impressum">Impressum</a>
+            <img src="/public/img/logo.svg"></footer>"""
+    )
+    episodes = _by_url(search.fetch_new_episodes())
+    assert episodes[ONE_PIECE]["title"] == "One Piece"
+    assert episodes[ONE_PIECE]["languages"] == ["german"]
+    naruto = "https://aniworld.to/anime/stream/naruto/staffel-1/episode-5"
+    assert episodes[naruto]["languages"] == ["japanese-german"]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        '<div class="newEpisodeList"><p>Keine Episoden</p></div>',
+        "<html><head><title>Just a moment...</title></head></html>",
+    ],
+    ids=["changed-layout", "challenge-page"],
+)
+def test_a_feed_without_episodes_is_a_failure_not_an_empty_list(feed_page, page):
+    feed_page(page)
+    assert search.fetch_new_episodes() is None
