@@ -161,3 +161,46 @@ def test_failed_modal_does_not_cache_serienstream_url(monkeypatch):
         with pytest.raises(ValueError, match="Failed to resolve provider URL"):
             _ = episode.stream_url
     assert solve.call_count == 2
+
+
+@pytest.fixture
+def failing_provider(monkeypatch):
+    from aniworld.models.common import common
+
+    attempts = Mock()
+    monkeypatch.setattr(common.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(
+        common, "_get_provider_attempt_order", lambda e: ["VOE", "Vidoza"]
+    )
+    monkeypatch.setattr(common, "_set_selected_provider", Mock())
+    monkeypatch.setattr(common, "_prepare_resolution_naming", Mock())
+    monkeypatch.setattr(common, "_reset_provider_resolution_cache", attempts)
+    monkeypatch.setattr(common, "_cleanup_episode_download", Mock())
+    monkeypatch.setattr(common, "_remove_episode_dirs", Mock())
+    monkeypatch.setattr(common, "_force_cancel_requested", lambda: False)
+    monkeypatch.setattr(common, "_media_title", lambda e: "Example")
+    monkeypatch.setattr(common, "get_player_path", lambda: "mpv")
+    monkeypatch.setattr(common, "_mpv_args", lambda e, title: [])
+    return common, attempts
+
+
+@pytest.mark.parametrize("action", ["download", "watch"])
+def test_unsolved_site_verification_skips_remaining_attempts(failing_provider, action):
+    common, attempts = failing_provider
+    attempts.side_effect = captcha.SiteVerificationFailed("S.to verification")
+    episode = SimpleNamespace(url="https://s.to/serie/example/staffel-1/episode-1")
+    with pytest.raises(
+        RuntimeError, match="other providers skipped: S.to verification"
+    ):
+        getattr(common, action)(episode)
+    attempts.assert_called_once()
+
+
+@pytest.mark.parametrize("action", ["download", "watch"])
+def test_other_provider_failures_still_retry_and_fall_back(failing_provider, action):
+    common, attempts = failing_provider
+    attempts.side_effect = ValueError("hoster down")
+    episode = SimpleNamespace(url="https://s.to/serie/example/staffel-1/episode-1")
+    with pytest.raises(RuntimeError, match="failed for all providers"):
+        getattr(common, action)(episode)
+    assert attempts.call_count == 6

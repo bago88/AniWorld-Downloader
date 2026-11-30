@@ -318,6 +318,58 @@ def test_sto_failed_turnstile_alone_does_not_repeat_weiter(browser, monkeypatch)
     handle.close.assert_called_once()
 
 
+def sto_modal_page(page, modal_open, turnstile_ready):
+    page.evaluate.side_effect = lambda script, *args: (
+        modal_open if script == captcha._PLAYER_MODAL_OPEN_JS else bool(args)
+    )
+    frame = Mock(url=SOURCE, child_frames=[])
+    frame.evaluate.return_value = [
+        {"kind": "turnstile", "ready": turnstile_ready, "modal": True}
+    ]
+    page.frames = [frame]
+
+
+def test_sto_reports_a_verification_left_open_in_the_modal(browser, monkeypatch):
+    handle, page = browser
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_MANUAL", "1")
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_TIMEOUT", "4")
+    sto_modal_page(page, modal_open=True, turnstile_ready=False)
+    submit = Mock(return_value=True)
+    monkeypatch.setattr(captcha, "_click_submit_button", submit)
+    with pytest.raises(captcha.SiteVerificationFailed, match="within 4s"):
+        captcha.solve_sto_modal(SOURCE, "VOE", "Deutsch")
+    submit.assert_called_once_with(page)
+    assert captcha.get_captcha_status() is None
+    handle.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "modal_open,turnstile_ready",
+    [
+        pytest.param(True, True, id="verified-but-no-hoster"),
+        pytest.param(False, False, id="modal-closed"),
+    ],
+)
+def test_sto_timeout_without_open_verification_stays_retryable(
+    browser, monkeypatch, modal_open, turnstile_ready
+):
+    handle, page = browser
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_MANUAL", "1")
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_TIMEOUT", "4")
+    sto_modal_page(page, modal_open, turnstile_ready)
+    monkeypatch.setattr(captcha, "_click_submit_button", Mock(return_value=True))
+    assert captcha.solve_sto_modal(SOURCE, "VOE", "Deutsch") is None
+    handle.close.assert_called_once()
+
+
+def test_generic_solver_timeout_still_returns_none(browser, monkeypatch):
+    handle, page = browser
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_MANUAL", "1")
+    sto_modal_page(page, modal_open=True, turnstile_ready=False)
+    assert captcha._solve(SOURCE, timeout=1) is None
+    handle.close.assert_called_once()
+
+
 @pytest.mark.parametrize("verified_at,submissions", [(3, [3]), (None, [])])
 def test_sto_waits_for_full_page_turnstile(
     browser, monkeypatch, verified_at, submissions
@@ -343,10 +395,18 @@ def test_sto_waits_for_full_page_turnstile(
         return True
 
     monkeypatch.setattr(captcha, "_click_submit_button", submit)
-    expected = PLAYER if verified_at is not None else None
-    assert captcha.solve_sto_modal(SOURCE, "VOE", "Deutsch") == expected
+    assert_sto_modal_result(verified_at)
     assert calls == submissions
     handle.close.assert_called_once()
+
+
+def assert_sto_modal_result(verified_at):
+    if verified_at is None:
+        # An unsolved page challenge blocks every hoster of the episode.
+        with pytest.raises(captcha.SiteVerificationFailed):
+            captcha.solve_sto_modal(SOURCE, "VOE", "Deutsch")
+    else:
+        assert captcha.solve_sto_modal(SOURCE, "VOE", "Deutsch") == PLAYER
 
 
 @pytest.mark.parametrize(
@@ -421,8 +481,7 @@ def test_sto_waits_for_turnstile_frame_outside_modal(
         return True
 
     monkeypatch.setattr(captcha, "_click_submit_button", submit)
-    expected = PLAYER if verified_at is not None else None
-    assert captcha.solve_sto_modal(SOURCE, "VOE", "Deutsch") == expected
+    assert_sto_modal_result(verified_at)
     assert calls == submissions
     handle.close.assert_called_once()
 

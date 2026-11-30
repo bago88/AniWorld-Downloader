@@ -549,6 +549,13 @@ def _download_queue_id():
     return getattr(_local, "queue_id", None)
 
 
+def _is_site_verification_failure(error):
+    """A site-wide CAPTCHA fails the same way for every provider and attempt."""
+    from ...playwright.captcha import SiteVerificationFailed
+
+    return isinstance(error, SiteVerificationFailed)
+
+
 def _force_cancel_requested(queue_id=None):
     """Whether the web queue force-cancelled this download."""
     try:
@@ -1590,6 +1597,11 @@ def download(self):
                     f"Download attempt {attempt}/{provider_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
+                if _is_site_verification_failure(e):
+                    _remove_episode_dirs(self)
+                    raise RuntimeError(
+                        f"Download failed, other providers skipped: {e}"
+                    ) from e
                 if attempt < provider_retries:
                     logger.debug(f"Retrying download with provider {provider_name}...")
                     continue
@@ -1677,6 +1689,10 @@ def watch(self):
                     f"Watch attempt {attempt}/{max_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
+                if _is_site_verification_failure(e):
+                    raise RuntimeError(
+                        f"Watch failed, other providers skipped: {e}"
+                    ) from e
                 if attempt < max_retries:
                     logger.debug(f"Retrying watch with provider {provider_name}...")
                     continue
