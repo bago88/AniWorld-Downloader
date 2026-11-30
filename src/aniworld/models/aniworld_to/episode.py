@@ -28,6 +28,7 @@ from ..common.extraction import resolve_stream_url
 from ..common.naming import existing_numbered_episode_path
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
+from .http import fetch_page
 
 
 class AniworldEpisode:
@@ -271,9 +272,7 @@ class AniworldEpisode:
     @property
     def _html(self):
         if self.__html is None:
-            logger.debug(f"fetching ({self.url})...")
-            resp = GLOBAL_SESSION.get(self.url)
-            self.__html = resp.text
+            self.__html = fetch_page(self.url)
         return self.__html
 
     @property

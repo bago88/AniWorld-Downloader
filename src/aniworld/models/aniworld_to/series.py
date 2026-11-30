@@ -3,11 +3,11 @@ from html import unescape
 
 from ...config import (
     ANIWORLD_SERIES_PATTERN,
-    GLOBAL_SESSION,
     logger,
     normalize_aniworld_url,
 )
 from ..common import clean_title
+from .http import AniworldPageError, fetch_page
 from .season import AniworldSeason
 
 
@@ -97,9 +97,7 @@ class AniworldSeries:
     @property
     def _html(self):
         if self.__html is None:
-            logger.debug(f"fetching ({self.url})...")
-            resp = GLOBAL_SESSION.get(self.url)
-            self.__html = resp.text
+            self.__html = fetch_page(self.url)
         return self.__html
 
     @property
@@ -111,6 +109,8 @@ class AniworldSeries:
     @property
     def title_cleaned(self):
         if self.__title_cleaned is None:
+            if not self.title:
+                raise AniworldPageError(f"No series title found on {self.url}")
             self.__title_cleaned = clean_title(self.title)
         return self.__title_cleaned
 

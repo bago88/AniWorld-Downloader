@@ -303,8 +303,13 @@ def episodes_in_folder(folder):
 
 def _missing_episodes(series, have, *, ambiguous_urls=None):
     """Episode URLs of a series that are not in this copy yet."""
+    seasons = series.seasons
+    if not seasons:
+        # A real series always has at least one; an empty list means the page
+        # did not parse, and "up to date" would hide that
+        raise RuntimeError("The series page lists no seasons.")
     missing = []
-    for season in series.seasons:
+    for season in seasons:
         episodes = season.episodes
         ambiguous = set()
         downloaded_urls = set(

@@ -3,12 +3,12 @@ from html import unescape
 
 from ...config import (
     ANIWORLD_SEASON_PATTERN,
-    GLOBAL_SESSION,
     logger,
     normalize_aniworld_url,
 )
 from ..common import run_each
 from .episode import AniworldEpisode
+from .http import fetch_page
 
 # Flag images in an episode row, in the order the web UI shows the badges.
 FLAG_LABELS = (
@@ -87,9 +87,7 @@ class AniworldSeason:
     @property
     def _html(self):
         if self.__html is None:
-            logger.debug(f"fetching ({self.url})...")
-            resp = GLOBAL_SESSION.get(self.url)
-            self.__html = resp.text
+            self.__html = fetch_page(self.url)
         return self.__html
 
     @property
