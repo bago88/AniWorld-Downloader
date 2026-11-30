@@ -10,8 +10,9 @@ import time
 
 from ..logger import get_logger
 from ..providers import normalize_url, resolve_provider
-from . import db, paths, webhook
+from . import db, paths, storage, webhook
 from .media import mangafire_format
+from .settings_store import library_storage_enabled
 
 logger = get_logger(__name__)
 
@@ -153,6 +154,24 @@ def _captcha_hint(provider, error):
     return None
 
 
+def _disk_full_error(item):
+    """Why the item's disk is too full to start on, or None when it is fine.
+
+    Only checked with the storage card switched on, which is what makes the
+    user aware of the disks in the first place.
+    """
+    if not library_storage_enabled():
+        return None
+    target = paths.base_for(item.get("custom_path_id"))
+    free = storage.free_bytes(target)
+    if free is None or free >= storage.MIN_FREE_TO_START:
+        return None
+    return (
+        f"Not enough free space on {target}: {free / 1024**2:.0f} MB left, "
+        f"at least {storage.MIN_FREE_TO_START / 1024**3:.0f} GB needed to start"
+    )
+
+
 def _process(item):
     """Download every episode of a queue item. Returns its final status."""
     from ..playwright import captcha
@@ -161,6 +180,13 @@ def _process(item):
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = []
+
+    disk_full = _disk_full_error(item)
+    if disk_full:
+        logger.error("Queue item %s not started: %s", queue_id, disk_full)
+        db.update_queue_errors(queue_id, [{"url": "", "error": disk_full}])
+        db.set_queue_status(queue_id, "failed")
+        return "failed"
 
     for index, entry in enumerate(entries):
         url, extra = _episode_request(entry)

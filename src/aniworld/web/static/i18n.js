@@ -127,6 +127,13 @@
       "library.series": "Serien",
       "library.movies": "Filme",
       "library.deleted": "Gelöscht",
+      "library.storage": "Speicherplatz",
+      "library.storage_used": "Belegt: {size}",
+      "library.storage_free": "Frei: {size}",
+      "library.storage_ring": "{percent} % belegt",
+      "library.storage_low": "Speicherplatz wird knapp",
+      "library.storage_unavailable": "Nicht lesbar: {names}",
+      "library.storage_failed": "Speicherplatz konnte nicht gelesen werden.",
 
       "settings.title": "Einstellungen",
       "settings.persist_notice":
@@ -285,6 +292,9 @@
       "autosync.queued_episodes": "{count} Episoden in {language} eingereiht",
       "settings.enable_library_hint":
         "Zeigt den Bibliothek-Tab zum Durchsehen und Löschen heruntergeladener Dateien.",
+      "settings.library_storage": "Speicherplatz anzeigen",
+      "settings.library_storage_hint":
+        "Zeigt belegten und freien Speicher jedes Download-Laufwerks auf der Bibliotheksseite und warnt, wenn einer knapp wird. Ein Download startet nicht, solange auf seinem Laufwerk weniger als 1 GB frei ist.",
       "settings.language": "Sprache",
       "settings.ui_language": "Sprache der Oberfläche",
       "settings.output_format": "Ausgabeformat",

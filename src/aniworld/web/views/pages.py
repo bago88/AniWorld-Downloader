@@ -81,7 +81,9 @@ def queue():
 def library():
     if not settings_store.library_enabled():
         abort(404)
-    return render_template("library.html")
+    return render_template(
+        "library.html", library_storage=settings_store.library_storage_enabled()
+    )
 
 
 @bp.route("/autosync")
