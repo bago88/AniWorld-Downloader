@@ -532,6 +532,7 @@ def test_ffmpeg_fallback_keeps_the_segment_retries_and_gap_check(
     monkeypatch.setattr(common, "platform", SimpleNamespace(system=lambda: "Linux"))
     monkeypatch.setattr(common, "_run_ffmpeg_with_progress", run)
     monkeypatch.setattr(common, "_download_hls_manual", no_manual_fetch)
+    monkeypatch.setattr(parallel_hls, "provider_pause", parallel_hls.ProviderPause())
     monkeypatch.setenv("ANIWORLD_PARALLEL_HLS", "1")
     monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
     episode = AniworldEpisode(
