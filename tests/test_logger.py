@@ -3,7 +3,25 @@
 import io
 import logging
 
-from aniworld.logger import get_logger
+import pytest
+
+from aniworld.logger import get_logger, log_level_from_env
+
+
+@pytest.mark.parametrize(
+    ("debug", "level", "expected"),
+    [
+        ("0", "", logging.WARNING),
+        ("0", "info", logging.INFO),
+        ("0", "ERROR", logging.ERROR),
+        ("0", "verbose", logging.WARNING),
+        ("1", "ERROR", logging.DEBUG),
+    ],
+)
+def test_log_level_comes_from_the_environment(monkeypatch, debug, level, expected):
+    monkeypatch.setenv("ANIWORLD_DEBUG_MODE", debug)
+    monkeypatch.setenv("ANIWORLD_LOG_LEVEL", level)
+    assert log_level_from_env() == expected
 
 
 def test_app_warning_is_not_duplicated_by_root_logging():
