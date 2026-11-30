@@ -221,6 +221,15 @@ def test_a_custom_path_can_be_renamed(client, tmp_path):
     assert db.get_custom_path(path_id)["name"] == "Films"
 
 
+def test_renaming_onto_an_existing_name_is_a_conflict(client, tmp_path):
+    db.add_custom_path("Movies", str(tmp_path))
+    path_id = db.add_custom_path("Films", str(tmp_path))
+    response = client.put(f"/api/custom-paths/{path_id}", json={"name": "Movies"})
+    assert response.status_code == 409
+    assert "already exists" in response.get_json()["error"]
+    assert db.get_custom_path(path_id)["name"] == "Films"
+
+
 def test_updating_one_field_leaves_the_others(client, tmp_path):
     path_id = db.add_custom_path("Movies", str(tmp_path), "megakino")
     client.put(f"/api/custom-paths/{path_id}", json={"name": "Films"})
