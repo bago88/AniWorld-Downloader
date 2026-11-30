@@ -105,6 +105,11 @@
       parallel.add(new Option(String(count), String(count)));
     }
     parallel.value = String(settings.parallel_episodes);
+    const connections = el("hlsConcurrency");
+    connections.replaceChildren(
+      ...settings.hls_concurrency_options.map((count) => new Option(String(count), String(count))),
+    );
+    connections.value = String(settings.hls_concurrency);
 
     document.querySelectorAll("[data-setting]").forEach((box) => {
       box.checked = Boolean(settings[box.dataset.setting]);
@@ -189,6 +194,10 @@
 
   el("parallelEpisodes").addEventListener("change", () => {
     save({ parallel_episodes: Number(el("parallelEpisodes").value) });
+  });
+
+  el("hlsConcurrency").addEventListener("change", () => {
+    save({ hls_concurrency: Number(el("hlsConcurrency").value) });
   });
 
   /* ===== Provider fallback order =====

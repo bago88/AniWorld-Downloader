@@ -699,3 +699,31 @@ def test_the_number_of_parallel_episodes_can_be_set(monkeypatch):
 def test_an_invalid_number_of_parallel_episodes_is_refused(value):
     with pytest.raises(SettingsError, match="parallel_episodes"):
         update_settings({"parallel_episodes": value})
+
+
+# ---------------------------------------------------------------------------
+# Parallel HLS connections
+# ---------------------------------------------------------------------------
+def test_hls_connections_default_and_offer_the_running_value(monkeypatch):
+    monkeypatch.delenv("ANIWORLD_HLS_CONCURRENCY", raising=False)
+    settings = settings_store.read_settings()
+    assert settings["hls_concurrency"] == 8
+    assert 8 in settings["hls_concurrency_options"]
+
+    monkeypatch.setenv("ANIWORLD_HLS_CONCURRENCY", "7")
+    settings = settings_store.read_settings()
+    assert settings["hls_concurrency"] == 7
+    assert 7 in settings["hls_concurrency_options"]
+
+
+def test_hls_connections_are_saved(monkeypatch):
+    monkeypatch.delenv("ANIWORLD_HLS_CONCURRENCY", raising=False)
+    update_settings({"hls_concurrency": 4})
+    assert os.environ["ANIWORLD_HLS_CONCURRENCY"] == "4"
+    assert settings_store.read_settings()["hls_concurrency"] == 4
+
+
+@pytest.mark.parametrize("value", [0, 33, "many", None])
+def test_invalid_hls_connections_are_refused(value):
+    with pytest.raises(SettingsError):
+        update_settings({"hls_concurrency": value})

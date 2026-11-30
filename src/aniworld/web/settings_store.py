@@ -18,6 +18,7 @@ from ..config import (
 )
 from ..env import quote_env_value
 from ..logger import get_logger
+from ..models.common.hls import MAX_CONCURRENCY, get_concurrency
 from . import paths, schedule, webhook
 from .media import SITE_KEYS, SITE_LABELS, SITES_OFF_BY_DEFAULT, WORKING_PROVIDERS
 from .worker import MAX_PARALLEL_EPISODES, parallel_episode_count
@@ -461,6 +462,14 @@ def _collect_webhook(payload, updates):
 # ---------------------------------------------------------------------------
 # Read / write
 # ---------------------------------------------------------------------------
+HLS_CONCURRENCY_CHOICES = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32)
+
+
+def hls_concurrency_options():
+    """The connection counts offered in the settings, including a custom env value."""
+    return sorted(set(HLS_CONCURRENCY_CHOICES) | {get_concurrency()})
+
+
 def read_settings():
     return {
         "download_path": str(paths.default_download_path()),
@@ -487,6 +496,8 @@ def read_settings():
         "movie_folder": _flag("ANIWORLD_MOVIE_FOLDER", "1"),
         "parallel_hls": _flag("ANIWORLD_PARALLEL_HLS"),
         "update_folder_years": _flag("ANIWORLD_UPDATE_FOLDER_YEARS"),
+        "hls_concurrency": get_concurrency(),
+        "hls_concurrency_options": hls_concurrency_options(),
         "ui_language": ui_language(),
         "output_format": output_format(),
         "provider_fallback_order": list(get_provider_fallback_order(WORKING_PROVIDERS)),
@@ -622,6 +633,17 @@ def update_settings(data):
             )
         updates["ANIWORLD_PARALLEL_EPISODES"] = str(count)
 
+    if "hls_concurrency" in data:
+        try:
+            count = int(data["hls_concurrency"])
+        except (TypeError, ValueError):
+            raise SettingsError("Invalid hls_concurrency") from None
+        if not 1 <= count <= MAX_CONCURRENCY:
+            raise SettingsError(
+                f"hls_concurrency must be between 1 and {MAX_CONCURRENCY}"
+            )
+        updates["ANIWORLD_HLS_CONCURRENCY"] = str(count)
+
     if "output_format" in data:
         fmt = str(data["output_format"]).strip().lower().lstrip(".")
         if fmt not in OUTPUT_FORMATS:
@@ -714,6 +736,7 @@ def _env_sections():
                     "ANIWORLD_UPDATE_FOLDER_YEARS",
                     _one_or_zero(_flag("ANIWORLD_UPDATE_FOLDER_YEARS")),
                 ),
+                ("ANIWORLD_HLS_CONCURRENCY", str(get_concurrency())),
             ],
         ),
         (
