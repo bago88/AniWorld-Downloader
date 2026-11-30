@@ -200,6 +200,52 @@ def test_new_paths_keep_the_season(model, tmp_path, monkeypatch):
     assert episode._file_extension == "mp4"
 
 
+def test_every_folder_level_is_kept(model, tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "Anime/{title} ({year})/Season {season}/{title} S{season}E{episode}.mkv",
+    )
+    episode = make_episode(model, tmp_path, title="Title [Episode 1100]")
+    folder = tmp_path / "Anime" / "Example (2024)" / "Season 02"
+    assert episode._episode_path == folder / "Example S02E1100.mkv"
+    assert episode._base_folder == tmp_path / "Anime"
+
+
+@pytest.mark.parametrize(
+    "year,imdb,folder",
+    [
+        (None, None, "Example"),
+        ("", None, "Example"),
+        ("2024", None, "Example (2024)"),
+        (None, "tt123", "Example [imdbid-tt123]"),
+    ],
+)
+def test_missing_metadata_leaves_no_placeholders(
+    model, tmp_path, monkeypatch, year, imdb, folder
+):
+    monkeypatch.delenv("ANIWORLD_NAMING_TEMPLATE", raising=False)
+    episode = make_episode(model, tmp_path, title="Title [Episode 1100]")
+    episode.series.release_year = year
+    episode.series.imdb = imdb
+    expected = tmp_path / folder / "Season 02" / "Example S02E1100.mkv"
+    assert episode._episode_path == expected
+
+
+@pytest.mark.usefixtures("untagged_downloads")
+def test_folders_named_with_none_are_still_used(model, tmp_path, monkeypatch):
+    monkeypatch.delenv("ANIWORLD_NAMING_TEMPLATE", raising=False)
+    old = (
+        tmp_path / "Example (None) [imdbid-None]" / "Season 02" / "Example S02E062.mkv"
+    )
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"existing")
+    episode = make_episode(model, tmp_path)
+    episode.series.release_year = None
+    episode.series.imdb = None
+    assert episode._episode_path == old
+    assert episode._base_folder == tmp_path / "Example (None) [imdbid-None]"
+
+
 @pytest.mark.parametrize(
     "template,legacy",
     [
@@ -299,6 +345,24 @@ def test_without_a_series_folder_the_template_still_decides(
     (tmp_path / "Example (2015-2020)").mkdir()
     episode = make_episode(model, tmp_path)
     assert episode._episode_path.parent.parent == tmp_path / "Example (2024)"
+
+
+@pytest.mark.parametrize("existing,configured", [("mp4", "mkv"), ("mkv", "mp4")])
+@pytest.mark.usefixtures("untagged_downloads")
+def test_a_download_with_another_extension_is_reused(
+    model, tmp_path, monkeypatch, existing, configured
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        f"{{title}}/Season {{season}}/{{title}} S{{season}}E{{episode}}.{configured}",
+    )
+    old = tmp_path / "Example" / "Season 02" / f"Example S02E062.{existing}"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"existing")
+    episode = make_episode(model, tmp_path)
+    assert episode._episode_path == old
+    other = make_episode(model, tmp_path, number=2, title="Title [Episode 063]")
+    assert other._episode_path.suffix == f".{configured}"
 
 
 @pytest.mark.usefixtures("untagged_downloads")

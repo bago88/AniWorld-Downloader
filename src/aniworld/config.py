@@ -79,6 +79,18 @@ NAMING_TEMPLATE = os.getenv(
     "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv",
 )
 
+VIDEO_EXTENSIONS = (
+    ".mkv",
+    ".mp4",
+    ".avi",
+    ".webm",
+    ".flv",
+    ".mov",
+    ".wmv",
+    ".m4v",
+    ".ts",
+)
+
 # Video codec configuration
 VIDEO_CODEC = os.getenv("ANIWORLD_VIDEO_CODEC", "copy")
 

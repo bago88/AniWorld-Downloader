@@ -7,23 +7,12 @@ a single title walks that one folder. Nothing ever scans the whole tree.
 
 import shutil
 
+from ..config import VIDEO_EXTENSIONS
 from ..logger import get_logger
 from . import db, paths
 from .media import EPISODE_RE, is_partial_download
 
 logger = get_logger(__name__)
-
-VIDEO_EXTENSIONS = {
-    ".mkv",
-    ".mp4",
-    ".avi",
-    ".webm",
-    ".flv",
-    ".mov",
-    ".wmv",
-    ".m4v",
-    ".ts",
-}
 
 
 class LibraryError(ValueError):

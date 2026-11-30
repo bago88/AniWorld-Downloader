@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from ...config import NAMING_TEMPLATE
+from ...config import NAMING_TEMPLATE, VIDEO_EXTENSIONS
 from .common import clean_title
 from .numbering import (
     downloaded_episode_owners,
@@ -13,32 +13,36 @@ from .numbering import (
     season_episode_numbers_enabled,
 )
 
-# What "{title} ({year}) [imdbid-{imdbid}]" leaves behind when a value is missing
-_EMPTY_DECORATION = re.compile(r"\s*(\(\)|\[\]|\[imdbid-\])")
+_EMPTY_METADATA = re.compile(r"\s*(?:\(\)|\[\]|\[imdbid-\])")
 
 
-def _render(part, values):
-    rendered = part.format(**values)
-    tidied = _EMPTY_DECORATION.sub("", rendered)
-    return tidied.strip() if tidied != rendered else rendered
-
-
-def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
+def numbered_episode_path(
+    episode, number, *, padding=3, legacy_folders=False, legacy_none=False
+):
     """Render the existing AniWorld/SerienStream template with one episode number.
 
+    Missing metadata renders empty; legacy_none renders it as "None" like before.
     An episode handed a series folder, the copy AutoSync found on disk, keeps
     its downloads in there even when the rendered title folder would differ.
     """
     template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
     values = {
         "title": episode.series.title_cleaned,
-        "year": episode.series.release_year or "",
-        "imdbid": episode.series.imdb or "",
+        "year": episode.series.release_year,
+        "imdbid": episode.series.imdb,
         "season": f"{episode.season.season_number:02d}",
         "episode": f"{number:0{padding}d}",
         "language": episode.selected_language,
         "resolution": getattr(episode, "_resolution", "unknown"),
     }
+    missing = not legacy_none and any(v in (None, "") for v in values.values())
+    if missing:
+        values = {key: "" if value is None else value for key, value in values.items()}
+
+    def render(part):
+        rendered = part.format(**values)
+        return _EMPTY_METADATA.sub("", rendered).strip() if missing else rendered
+
     folders, _, filename = template.rpartition("/")
     for key in values:
         placeholder = f"%{key}%"
@@ -50,13 +54,11 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     base = Path(episode.selected_path)
     series_folder = getattr(episode, "series_folder", None)
     if parts:
-        base = (
-            Path(series_folder) if series_folder else base / _render(parts[0], values)
-        )
-    folder = base / _render(parts[1], values) if len(parts) > 1 else base
+        base = Path(series_folder) if series_folder else base / render(parts[0])
+    folder = base.joinpath(*(render(part) for part in parts[1:]))
     if "." in filename:
         filename = filename.rsplit(".", 1)[0]
-    return base, folder / f"{_render(filename, values)}.{episode._file_extension}"
+    return base, folder / f"{render(filename)}.{episode._file_extension}"
 
 
 def legacy_numbered_episode_paths(episode):
@@ -75,17 +77,40 @@ def legacy_numbered_episode_paths(episode):
                 yield legacy
 
 
+def _numbered_variants(episode, number):
+    """(base, path) pairs an existing download of one number may use."""
+    return dict.fromkeys(
+        numbered_episode_path(episode, number, padding=padding, legacy_none=legacy)
+        for legacy in (False, True)
+        for padding in (3, 2)
+    )
+
+
+def _existing_video(path):
+    """The file at path, or the same episode saved with another video extension."""
+    if path.is_file():
+        return path
+    if not path.parent.is_dir():
+        return None
+    others = (path.with_suffix(extension) for extension in VIDEO_EXTENSIONS)
+    return next((other for other in others if other.is_file()), None)
+
+
 def existing_numbered_episode_path(episode):
     """Keep using existing downloads at their seasonal or legacy template paths."""
     seasonal = episode.season_episode_number
     preferred = seasonal if season_episode_numbers_enabled() else episode.episode_number
     base, path = numbered_episode_path(episode, preferred)
     candidates = [
-        (number, *numbered_episode_path(episode, number, padding=padding))
+        (number, *paths)
         for number in dict.fromkeys((episode.episode_number, seasonal))
-        for padding in (3, 2)
+        for paths in _numbered_variants(episode, number)
     ]
-    existing = [entry for entry in candidates if entry[2].is_file()]
+    existing = [
+        (number, candidate_base, found)
+        for number, candidate_base, candidate in candidates
+        if (found := _existing_video(candidate))
+    ]
     if existing:
         episodes = season_episode_context(episode)
         numbers = {
@@ -95,12 +120,9 @@ def existing_numbered_episode_path(episode):
         }
         have = {}
         for number in numbers:
-            files = {
-                numbered_episode_path(episode, number, padding=padding)[1]
-                for padding in (3, 2)
-            }
+            files = {path for _, path in _numbered_variants(episode, number)}
             have[episode.season.season_number, number] = [
-                file for file in files if file.is_file()
+                found for file in files if (found := _existing_video(file))
             ]
         owners = downloaded_episode_owners(episodes, have)
         for _, candidate_base, candidate in existing:
@@ -108,8 +130,9 @@ def existing_numbered_episode_path(episode):
                 return candidate_base, candidate
     # Literal folders could be shared across series, so numbering alone is unsafe.
     for candidate_base, candidate in legacy_numbered_episode_paths(episode):
-        if candidate.is_file() and episode_file_matches_source(candidate, episode.url):
-            return candidate_base, candidate
+        found = _existing_video(candidate)
+        if found and episode_file_matches_source(found, episode.url):
+            return candidate_base, found
     if any(number == preferred for number, _, _ in existing):
         raise ValueError(
             f"Episode path belongs to a different episode or could not be verified: {path}"
