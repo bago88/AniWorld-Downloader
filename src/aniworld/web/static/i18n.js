@@ -295,7 +295,8 @@
         'Ist die Option aus, landet ein Film direkt im Downloadpfad statt in einem "Titel (Jahr)"-Ordner.',
       "settings.parallel_hls": "Parallele HLS-Downloads (VOE, Filemoon, Vidmoly)",
       "settings.parallel_hls_hint":
-        "Lädt die Segmente dieser Hoster über mehrere Verbindungen und setzt den Download fort, wenn ein Stream-Link unterwegs abläuft. Bei Fehlern wird auf FFmpeg zurückgegriffen. Die Zahl der Verbindungen kommt aus ANIWORLD_HLS_CONCURRENCY, 4 ist ein guter Start.",
+        "Lädt die Segmente dieser Hoster über mehrere Verbindungen und setzt den Download fort, wenn ein Stream-Link unterwegs abläuft. Bei Fehlern wird auf FFmpeg zurückgegriffen, nach mehreren Fehlern in Folge für diesen Hoster 30 Minuten lang. VOE liefert pro Verbindung etwa 2,5 MB/s: 3–4 Verbindungen füllen eine 50-Mbit-Leitung, 6–8 eine 100-Mbit-Leitung. Mehr als die Leitung schafft, bringt nichts.",
+      "settings.hls_concurrency": "Verbindungen pro Folge",
       "settings.appearance": "Aussehen",
       "settings.custom_css_hint":
         "Eigenes CSS für alle Nutzer dieser Instanz. Schreib eigene Regeln oder hol dir ein Theme mit einer einzigen Import-Zeile. Die Anmeldeseite wird nie mitgestaltet.",

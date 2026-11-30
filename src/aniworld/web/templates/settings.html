@@ -169,10 +169,17 @@
             <input type="checkbox" id="parallelHls" data-setting="parallel_hls" />
             <span data-i18n="settings.parallel_hls">Parallel HLS downloads (VOE, Filemoon, Vidmoly)</span>
           </label>
+          <div class="control-row">
+            <label class="field field-compact">
+              <span data-i18n="settings.hls_concurrency">Connections per episode</span>
+              <select id="hlsConcurrency"></select>
+            </label>
+          </div>
           <p class="hint" data-i18n="settings.parallel_hls_hint">
             Fetches the segments of these hosters over several connections and resumes when a stream link expires
-            mid-download. Falls back to FFmpeg when it fails. The number of connections comes from
-            ANIWORLD_HLS_CONCURRENCY; 4 is a good start.
+            mid-download. Falls back to FFmpeg when it fails, and after repeated failures uses FFmpeg for that hoster
+            for 30 minutes. VOE gives each connection about 2.5 MB/s, so 3-4 connections fill a 50 Mbit/s line and
+            6-8 a 100 Mbit/s line. More than the line carries doesn't help.
           </p>
         </section>
       </section>

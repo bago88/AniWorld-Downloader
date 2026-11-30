@@ -99,6 +99,11 @@
     el("downloadPath").value = settings.download_path || "";
     el("uiLanguage").value = settings.ui_language;
     el("outputFormat").value = settings.output_format;
+    const connections = el("hlsConcurrency");
+    connections.replaceChildren(
+      ...settings.hls_concurrency_options.map((count) => new Option(String(count), String(count))),
+    );
+    connections.value = String(settings.hls_concurrency);
 
     document.querySelectorAll("[data-setting]").forEach((box) => {
       box.checked = Boolean(settings[box.dataset.setting]);
@@ -179,6 +184,10 @@
 
   el("outputFormat").addEventListener("change", () => {
     save({ output_format: el("outputFormat").value });
+  });
+
+  el("hlsConcurrency").addEventListener("change", () => {
+    save({ hls_concurrency: Number(el("hlsConcurrency").value) });
   });
 
   /* ===== Provider fallback order =====
