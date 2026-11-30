@@ -1254,7 +1254,8 @@ def _download_full_stream(
 
     For an HLS playlist we first try the manual segment fetcher (needed for
     hosters that disguise segments with non-media extensions); it opts out for
-    normal/encrypted playlists, which then take the FFmpeg path.
+    normal/encrypted playlists, which then take the FFmpeg path. Returns the
+    path that fetched the stream, "manual" or "ffmpeg".
     """
     if ".m3u8" in stream_url.split("?", 1)[0].lower():
         from .hls import cleanup_temp_files
@@ -1284,7 +1285,7 @@ def _download_full_stream(
                     ),
                     label=ep_label,
                 )
-                return
+                return "manual"
             finally:
                 temp_ts.unlink(missing_ok=True)
                 if audio_path is not None:
@@ -1299,6 +1300,144 @@ def _download_full_stream(
         ),
         label=ep_label,
     )
+    return "ffmpeg"
+
+
+def _fresh_stream_url(self):
+    clear_stream = getattr(self, "_clear_stream_url_cache", None)
+    if clear_stream is not None:
+        clear_stream()
+    return self.stream_url
+
+
+def _log_hls_done(provider_name, mode, stats, seconds, fallback):
+    rate = stats.bytes / seconds / 1_000_000 if seconds > 0 else 0.0
+    logger.info(
+        f"HLS done: provider={provider_name} mode={mode} threads={stats.threads} "
+        f"segments={stats.segments} bytes={stats.bytes} seconds={seconds:.1f} "
+        f"mb_s={rate:.2f} resolves={stats.resolves} "
+        f"segment_retries={stats.segment_retries} fallback={fallback}"
+    )
+
+
+def _download_full_stream_parallel(
+    self,
+    stream_url,
+    temp_full,
+    headers,
+    stream_metadata,
+    video_codec,
+    ep_label,
+    audio_code,
+):
+    """Fetch the segments in parallel, then mux the local files into `temp_full`."""
+    from .hls import cleanup_temp_files
+    from .parallel_hls import download_parallel_hls
+
+    temp_prefix = temp_full.with_suffix(".hlswork")
+    paths, stats = download_parallel_hls(
+        stream_url,
+        temp_prefix,
+        headers,
+        audio_code,
+        label=ep_label,
+        resolve_stream_url=lambda: _fresh_stream_url(self),
+    )
+    try:
+        video = ffmpeg.input(str(paths[0]))
+        inputs = (
+            (video.video, ffmpeg.input(str(paths[1])).audio)
+            if len(paths) > 1
+            else (video,)
+        )
+        _run_ffmpeg_with_progress(
+            ffmpeg.output(
+                *inputs,
+                str(temp_full),
+                vcodec=video_codec,
+                acodec="copy",
+                **stream_metadata,
+            ),
+            label=ep_label,
+        )
+    finally:
+        cleanup_temp_files(temp_prefix)
+    return stats
+
+
+def _fetch_full_stream(
+    self,
+    provider_name,
+    stream_url,
+    temp_full,
+    input_kwargs,
+    headers,
+    stream_metadata,
+    video_codec,
+    ep_label,
+    audio_code,
+):
+    """Fetch audio+video into `temp_full`, in parallel when enabled.
+
+    A parallel download that fails gets one retry through the FFmpeg path with
+    a freshly resolved stream URL. Every HLS download logs one "HLS done" line.
+    """
+    from .hls import HLSUnsupported
+    from .parallel_hls import DownloadStats, wants_parallel_hls
+
+    started = time.monotonic()
+    fallback = "none"
+    if wants_parallel_hls(provider_name, stream_url):
+        try:
+            stats = _download_full_stream_parallel(
+                self,
+                stream_url,
+                temp_full,
+                headers,
+                stream_metadata,
+                video_codec,
+                ep_label,
+                audio_code,
+            )
+        except HLSUnsupported as exc:
+            fallback = "unsupported"
+            logger.info(f"[HLS] parallel download not possible ({exc}), using FFmpeg")
+        except DownloadCancelled:
+            raise
+        except Exception as exc:
+            fallback = "error"
+            logger.warning(
+                f"[HLS] parallel download failed ({exc}), retrying once with FFmpeg"
+            )
+            stream_url = _fresh_stream_url(self)
+            started = time.monotonic()
+        else:
+            _log_hls_done(
+                provider_name, "parallel", stats, time.monotonic() - started, fallback
+            )
+            return
+
+    mode = _download_full_stream(
+        stream_url,
+        temp_full,
+        input_kwargs,
+        headers,
+        stream_metadata,
+        video_codec,
+        ep_label,
+        audio_code,
+    )
+    if ".m3u8" in stream_url.split("?", 1)[0].lower():
+        stats = DownloadStats(threads=1)
+        if temp_full.exists():
+            stats.bytes = temp_full.stat().st_size
+        _log_hls_done(
+            provider_name,
+            mode or "ffmpeg",
+            stats,
+            time.monotonic() - started,
+            fallback,
+        )
 
 
 def download(self):
@@ -1450,7 +1589,9 @@ def download(self):
                                 cleanup_temp_files(temp_prefix)
 
                     if not rendition_done:
-                        _download_full_stream(
+                        _fetch_full_stream(
+                            self,
+                            provider_name,
                             stream_url,
                             temp_full,
                             input_kwargs,
