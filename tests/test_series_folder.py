@@ -69,6 +69,13 @@ def test_of_several_old_folders_the_newest_is_used(episode, tmp_path):
     assert _series_folder_of(episode()) == newest
 
 
+def test_the_newest_folder_is_the_one_with_the_latest_years(episode, tmp_path):
+    """Sorting by name would pick the later start year instead."""
+    latest = _folder(tmp_path, "Example (2023-2025) [imdbid-tt100]")
+    _folder(tmp_path, "Example (2024) [imdbid-tt100]")
+    assert _series_folder_of(episode()) == latest
+
+
 def test_a_longer_title_with_the_same_imdb_id_is_left_alone(episode, tmp_path):
     """AniWorld lists some spin-offs under the main series' IMDb id."""
     _folder(tmp_path, "Example Kai (2020-2021) [imdbid-tt100]")

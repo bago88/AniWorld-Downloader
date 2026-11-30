@@ -75,16 +75,19 @@ def _existing_series_folder(root, part, values):
     """
     marker = "\0"
     prefix, _, suffix = part.format(**{**values, "year": marker}).partition(marker)
-    pattern = re.compile(re.escape(prefix) + _YEARS + re.escape(suffix))
+    pattern = re.compile(re.escape(prefix) + f"(?P<years>{_YEARS})" + re.escape(suffix))
     key = (str(root), pattern.pattern)
     now = time.monotonic()
     cached = _folder_cache.get(key)
     if cached and now - cached[0] < _FOLDER_CACHE_SECONDS:
         return cached[1]
     matches = sorted(
-        entry
-        for entry in root.iterdir()
-        if pattern.fullmatch(entry.name) and entry.is_dir()
+        (
+            entry
+            for entry in root.iterdir()
+            if pattern.fullmatch(entry.name) and entry.is_dir()
+        ),
+        key=lambda entry: _year_span(pattern.fullmatch(entry.name)["years"]),
     )
     if len(matches) > 1:
         logger.warning(
@@ -95,6 +98,12 @@ def _existing_series_folder(root, part, values):
     found = matches[-1] if matches else None
     _folder_cache[key] = (now, found)
     return found
+
+
+def _year_span(years):
+    """(end, start) of a year range, so the latest end sorts last."""
+    start, _, end = years.partition("-")
+    return int(end or start), int(start)
 
 
 def legacy_numbered_episode_paths(episode):
