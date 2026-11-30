@@ -5,7 +5,7 @@ import sys
 import time
 from urllib.parse import urljoin
 
-from curl_cffi import requests
+from curl_cffi import CurlOpt, requests
 
 try:
     from ...config import DEFAULT_USER_AGENT
@@ -51,16 +51,17 @@ def _generate_random_string(length=10):
 def _doodstream_get(url, headers):
     """Fetch with Chrome's TLS fingerprint, which Cloudflare lets through."""
     resp = requests.get(
-        url, headers=headers, impersonate="chrome", timeout=REQUEST_TIMEOUT
+        url,
+        headers=headers,
+        impersonate="chrome",
+        timeout=REQUEST_TIMEOUT,
+        curl_options={
+            CurlOpt.PROTOCOLS_STR: "https",
+            CurlOpt.REDIR_PROTOCOLS_STR: "https",
+        },
     )
     resp.raise_for_status()
     return resp
-
-
-def _get_embed_page(embed_url, headers=None):
-    """Fetch the embed page and return its HTML and the URL after redirects."""
-    resp = _doodstream_get(embed_url, headers or _get_headers())
-    return resp.text, str(resp.url)
 
 
 def _get_pass_md5_url(embed_html, page_url):
@@ -71,9 +72,9 @@ def _get_pass_md5_url(embed_html, page_url):
     return urljoin(page_url, pass_md5_path)
 
 
-def _get_token(embed_html, embed_url):
+def _get_token(embed_html, page_url):
     """Extract the token from embed HTML."""
-    return _extract_regex(TOKEN_PATTERN, embed_html, "token", embed_url)
+    return _extract_regex(TOKEN_PATTERN, embed_html, "token", page_url)
 
 
 # -----------------------------
@@ -85,7 +86,8 @@ def get_direct_link_from_doodstream(embed_url):
         raise ValueError("Embed URL cannot be empty")
 
     logger.info(f"Extracting Doodstream direct link from: {embed_url}")
-    embed_html, page_url = _get_embed_page(embed_url, _get_headers(embed_url))
+    embed = _doodstream_get(embed_url, _get_headers(embed_url))
+    embed_html, page_url = embed.text, str(embed.url)
     pass_md5_url = _get_pass_md5_url(embed_html, page_url)
     token = _get_token(embed_html, page_url)
 
