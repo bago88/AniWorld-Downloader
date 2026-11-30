@@ -58,6 +58,7 @@
               <span class="library-name">${esc(locationName(location))}</span>
             </div>
             <div class="library-row-right">
+              <span class="library-size" data-storage-path="${esc(location.path)}"></span>
               <span class="library-sub">${esc(location.path)}</span>
             </div>
           </div>
@@ -65,6 +66,7 @@
         </div>`
       )
       .join("");
+    document.dispatchEvent(new CustomEvent("library:locations"));
   }
 
   function renderTitles(titles) {

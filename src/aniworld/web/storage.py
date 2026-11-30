@@ -4,6 +4,10 @@ The default download path and every custom path are measured, and paths that
 share a filesystem are reported as one disk so a single drive is never counted
 twice. A path that does not exist yet is measured through its nearest existing
 parent, which is the disk the first download will create it on.
+
+How much of its disk each location takes is found by walking its folder. That
+can take a while on a large library, so one background thread walks the queued
+locations one after another and the API answers with `size_pending` meanwhile.
 """
 
 import os
@@ -18,6 +22,7 @@ from . import paths
 logger = get_logger(__name__)
 
 CACHE_SECONDS = 10
+SIZE_CACHE_SECONDS = 30 * 60
 
 # A disk counts as running low below either of these
 LOW_SPACE_RATIO = 0.05
@@ -28,6 +33,11 @@ MIN_FREE_TO_START = 1024**3
 
 _cache_lock = threading.Lock()
 _cache = {"key": None, "at": 0.0, "value": None}
+
+_sizes_lock = threading.Lock()
+_sizes = {}
+_size_queue = []
+_walker = None
 
 
 def nearest_existing(path):
@@ -106,8 +116,7 @@ def _collect():
     }
 
 
-def summary():
-    """Every download disk with its usage, cached for a few seconds."""
+def _cached_disks():
     key = tuple(str(root) for _, _, root in paths.download_roots())
     with _cache_lock:
         fresh = time.monotonic() - _cache["at"] < CACHE_SECONDS
@@ -120,12 +129,173 @@ def summary():
     return value
 
 
+def summary():
+    """Every download disk with its usage and the share each location takes."""
+    collected = _cached_disks()
+    disks = [
+        {**disk, "locations": [dict(location) for location in disk["locations"]]}
+        for disk in collected["disks"]
+    ]
+    _add_sizes(disks)
+    return {**collected, "disks": disks}
+
+
 def clear_cache():
     with _cache_lock:
         _cache.update(key=None, at=0.0, value=None)
+    with _sizes_lock:
+        _sizes.clear()
 
 
 def free_bytes(path):
     """Free space on the disk holding `path`, or None when it cannot be read."""
     measured = _measure(path)
     return measured[1].free if measured else None
+
+
+# ---------------------------------------------------------------------------
+# Size of each location
+# ---------------------------------------------------------------------------
+def _real_path(path):
+    return Path(os.path.normcase(Path(path).resolve()))
+
+
+def _add_sizes(disks):
+    """Fill in `size`, `size_pending` and `share` per location and `other` per disk.
+
+    A location inside another one is measured on its own and left out of the
+    outer one, so the shares on a disk never add up to more than once.
+    """
+    locations = [location for disk in disks for location in disk["locations"]]
+    real = {location["path"]: _real_path(location["path"]) for location in locations}
+
+    for location in locations:
+        root = real[location["path"]]
+        nested = sorted(
+            {
+                str(other)
+                for other in real.values()
+                if other != root and other.is_relative_to(root)
+            }
+        )
+        size, pending = (
+            location_size(root, nested) if location["exists"] else (0, False)
+        )
+        location.update(size=size, size_pending=pending, share=None)
+
+    for disk in disks:
+        distinct = {}
+        for location in disk["locations"]:
+            if location["size"] is not None and disk["total"]:
+                location["share"] = round(location["size"] / disk["total"], 4)
+            distinct.setdefault(real[location["path"]], location)
+
+        if any(location["size_pending"] for location in distinct.values()):
+            disk["other"] = None
+        else:
+            measured = sum(location["size"] or 0 for location in distinct.values())
+            disk["other"] = max(0, disk["used"] - measured)
+
+
+def location_size(root, nested=()):
+    """(bytes or None, pending) for `root` without the `nested` folders below it.
+
+    A missing or outdated size is queued for the background walker; until that
+    is done the last known size, if any, comes back with pending set.
+    """
+    key = (str(root), tuple(nested))
+    with _sizes_lock:
+        cached = _sizes.get(key)
+        if cached and time.monotonic() - cached[1] < SIZE_CACHE_SECONDS:
+            return cached[0], False
+        if key not in _size_queue:
+            _size_queue.append(key)
+        _start_walker()
+        return (cached[0] if cached else None), True
+
+
+def _start_walker():
+    global _walker
+    if _walker is None:
+        _walker = threading.Thread(
+            target=_walk_queue, name="storage-sizes", daemon=True
+        )
+        _walker.start()
+
+
+def _walk_queue():
+    """Walk the queued locations one at a time, so no disk is walked twice at once."""
+    global _walker
+    while True:
+        with _sizes_lock:
+            if not _size_queue:
+                _walker = None
+                return
+            key = _size_queue[0]
+
+        root, nested = key
+        try:
+            size = folder_size(root, skip=nested)
+        except Exception:
+            logger.warning("Could not measure the size of %s", root, exc_info=True)
+            size = None
+
+        with _sizes_lock:
+            _sizes[key] = (size, time.monotonic())
+            _size_queue.remove(key)
+
+
+def wait_for_sizes(timeout=None):
+    """Block until the background walker has nothing left to measure."""
+    with _sizes_lock:
+        walker = _walker
+    if walker is not None:
+        walker.join(timeout)
+
+
+def folder_size(root, skip=()):
+    """Bytes in the regular files below `root`, like `du -sx --apparent-size`.
+
+    Symlinks are not followed, filesystems mounted inside are left out, a hard
+    linked file counts once and the folders in `skip` are not entered. Folders
+    that cannot be read are skipped.
+    """
+    root = str(root)
+    skip = {os.path.normcase(path) for path in skip}
+    try:
+        device = os.lstat(root).st_dev
+    except OSError:
+        return 0
+
+    total = 0
+    seen = set()
+    folders = [root]
+    while folders:
+        for entry in _entries(folders.pop()):
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if os.path.normcase(entry.path) in skip:
+                        continue
+                    if os.lstat(entry.path).st_dev == device:
+                        folders.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    info = entry.stat(follow_symlinks=False)
+                    if info.st_nlink != 1:
+                        # On Windows the cached entry carries no link count or inode
+                        info = os.lstat(entry.path)
+                        inode = (info.st_dev, info.st_ino)
+                        if info.st_nlink > 1 and inode in seen:
+                            continue
+                        seen.add(inode)
+                    total += info.st_size
+            except OSError as exc:
+                logger.debug("Skipping %s: %s", entry.path, exc)
+    return total
+
+
+def _entries(folder):
+    try:
+        with os.scandir(folder) as entries:
+            yield from entries
+    except OSError as exc:
+        logger.debug("Skipping unreadable folder %s: %s", folder, exc)

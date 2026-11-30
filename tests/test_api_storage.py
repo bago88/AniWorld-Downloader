@@ -1,6 +1,8 @@
 """The Library storage card: disk usage per download location."""
 
+import os
 import shutil
+import threading
 from collections import namedtuple
 
 import pytest
@@ -13,8 +15,10 @@ Usage = namedtuple("Usage", "total used free")
 
 @pytest.fixture(autouse=True)
 def empty_storage_cache():
+    storage.wait_for_sizes()
     storage.clear_cache()
     yield
+    storage.wait_for_sizes()
     storage.clear_cache()
 
 
@@ -165,6 +169,186 @@ def test_the_library_page_shows_the_card_only_when_on(client, monkeypatch):
     html = client.get("/library").get_data(as_text=True)
     assert "storageDisks" in html
     assert "library-storage.js" in html
+
+
+# ---------------------------------------------------------------------------
+# Folder sizes
+# ---------------------------------------------------------------------------
+def write(path, size):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+@pytest.fixture
+def lib(tmp_path):
+    """An empty folder; tmp_path itself also holds the test database."""
+    folder = tmp_path / "lib"
+    folder.mkdir()
+    return folder
+
+
+def test_folder_size_adds_up_every_file(lib):
+    write(lib / "a.mkv", 100)
+    write(lib / "Show" / "Season 1" / "e1.mkv", 250)
+    assert storage.folder_size(lib) == 350
+
+
+def test_folder_size_does_not_follow_symlinks(lib):
+    outside = write(lib / "outside" / "big.mkv", 1000)
+    root = lib / "root"
+    write(root / "e1.mkv", 10)
+    try:
+        os.symlink(outside, root / "file-link")
+        os.symlink(outside.parent, root / "dir-link", target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not allow symlinks")
+    assert storage.folder_size(root) == 10
+
+
+def test_a_hard_linked_file_counts_once(lib):
+    original = write(lib / "e1.mkv", 300)
+    os.link(original, lib / "e1-copy.mkv")
+    write(lib / "e2.mkv", 5)
+    assert storage.folder_size(lib) == 305
+
+
+def test_skipped_folders_are_not_entered(lib):
+    write(lib / "e1.mkv", 10)
+    write(lib / "inner" / "e2.mkv", 500)
+    inner = os.path.normcase(str(lib / "inner"))
+    assert storage.folder_size(lib, skip=[inner]) == 10
+
+
+def test_an_unreadable_folder_is_skipped(lib, monkeypatch):
+    write(lib / "e1.mkv", 10)
+    locked = lib / "locked"
+    write(locked / "e2.mkv", 500)
+    real_scandir = os.scandir
+
+    def scandir(path):
+        if str(path) == str(locked):
+            raise PermissionError("denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert storage.folder_size(lib) == 10
+
+
+def test_a_missing_folder_has_no_size(tmp_path):
+    assert storage.folder_size(tmp_path / "gone") == 0
+
+
+@pytest.fixture
+def gated_walk(monkeypatch):
+    """folder_size that waits for the test to open the gate and counts its calls."""
+    gate = threading.Event()
+    calls = []
+
+    def walk(root, skip=()):
+        gate.wait(5)
+        calls.append(root)
+        return 1234
+
+    monkeypatch.setattr(storage, "folder_size", walk)
+    return gate, calls
+
+
+def test_a_size_is_pending_until_the_walk_is_done(tmp_path, gated_walk):
+    gate, calls = gated_walk
+    assert storage.location_size(tmp_path) == (None, True)
+    assert storage.location_size(tmp_path) == (None, True)
+
+    gate.set()
+    storage.wait_for_sizes()
+    assert storage.location_size(tmp_path) == (1234, False)
+    assert len(calls) == 1
+
+
+def test_a_size_is_kept_for_half_an_hour(tmp_path, gated_walk, monkeypatch):
+    gate, calls = gated_walk
+    gate.set()
+    storage.location_size(tmp_path)
+    storage.wait_for_sizes()
+    storage.location_size(tmp_path)
+    assert len(calls) == 1
+
+    monkeypatch.setattr(storage, "SIZE_CACHE_SECONDS", 0)
+    assert storage.location_size(tmp_path) == (1234, True)
+    storage.wait_for_sizes()
+    assert len(calls) == 2
+
+
+def test_a_failed_walk_does_not_stay_pending(tmp_path, monkeypatch):
+    def broken(root, skip=()):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(storage, "folder_size", broken)
+    storage.location_size(tmp_path)
+    storage.wait_for_sizes()
+    assert storage.location_size(tmp_path) == (None, False)
+
+
+def measured(client):
+    client.get("/api/storage")
+    storage.wait_for_sizes()
+    return client.get("/api/storage").get_json()
+
+
+def test_the_api_answers_before_the_sizes_are_known(
+    client, storage_on, fake_disks, gated_walk
+):
+    gate, _ = gated_walk
+    disk = client.get("/api/storage").get_json()["disks"][0]
+    location = disk["locations"][0]
+    assert (location["size"], location["size_pending"], location["share"]) == (
+        None,
+        True,
+        None,
+    )
+    assert disk["other"] is None
+
+    gate.set()
+    storage.wait_for_sizes()
+    disk = client.get("/api/storage").get_json()["disks"][0]
+    location = disk["locations"][0]
+    assert (location["size"], location["size_pending"]) == (1234, False)
+    assert location["share"] == round(1234 / (100 * GB), 4)
+    assert disk["other"] == 40 * GB - 1234
+
+
+def test_a_nested_location_is_taken_out_of_the_outer_one(
+    client, storage_on, fake_disks, downloads
+):
+    write(downloads / "Show" / "e1.mkv", 100)
+    inner = downloads / "Anime"
+    write(inner / "Other Show" / "e1.mkv", 40)
+    db.add_custom_path("Anime", str(inner))
+
+    disk = measured(client)["disks"][0]
+    sizes = {location["label"]: location["size"] for location in disk["locations"]}
+    assert sizes == {"Default": 100, "Anime": 40}
+    assert disk["other"] == 40 * GB - 140
+
+
+def test_the_same_folder_twice_is_counted_once(
+    client, storage_on, fake_disks, downloads
+):
+    write(downloads / "e1.mkv", 100)
+    db.add_custom_path("Again", str(downloads))
+
+    disk = measured(client)["disks"][0]
+    assert [location["size"] for location in disk["locations"]] == [100, 100]
+    assert disk["other"] == 40 * GB - 100
+
+
+def test_a_missing_location_is_empty_without_a_walk(
+    client, storage_on, fake_disks, tmp_path
+):
+    db.add_custom_path("Later", str(tmp_path / "not" / "created"))
+    disk = client.get("/api/storage").get_json()["disks"][0]
+    later = disk["locations"][1]
+    assert (later["size"], later["size_pending"], later["share"]) == (0, False, 0)
 
 
 # ---------------------------------------------------------------------------

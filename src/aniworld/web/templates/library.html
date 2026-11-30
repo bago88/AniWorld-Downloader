@@ -8,16 +8,21 @@
     <h1 data-i18n="library.title">Library</h1>
     <button class="btn btn-ghost" id="libraryRefresh" data-i18n="common.refresh">Refresh</button>
   </div>
+  {% if library_storage %}
+  <details class="storage-card" id="libraryStorage">
+    <summary class="storage-compact">
+      <span class="storage-title" data-i18n="library.storage">Library Storage</span>
+      <span class="storage-bar" aria-hidden="true"><span id="storageBarFill"></span></span>
+      <span class="storage-compact-text" id="storageCompactText"></span>
+      <span class="storage-compact-warning" id="storageCompactWarning" hidden></span>
+    </summary>
+    <div class="storage-disks" id="storageDisks"></div>
+    <p class="hint" id="storageUnavailable" hidden></p>
+  </details>
+  {% endif %}
   <p class="page-hint" data-i18n="library.hint">
     Each folder's series/movie type is read up front; episode files still only load when you open a title.
   </p>
-  {% if library_storage %}
-  <section class="storage-card" id="libraryStorage" aria-labelledby="libraryStorageTitle">
-    <h2 id="libraryStorageTitle" data-i18n="library.storage">Library Storage</h2>
-    <div class="storage-disks" id="storageDisks"></div>
-    <p class="hint" id="storageUnavailable" hidden></p>
-  </section>
-  {% endif %}
   <div id="libraryTree" class="library-tree"></div>
 </div>
 {% endblock %}
