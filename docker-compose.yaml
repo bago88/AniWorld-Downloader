@@ -59,7 +59,7 @@ services:
     #   ANIWORLD_PARALLEL_DOWNLOADS: "0"  # 1 = several episodes of a queue item at once
     #   ANIWORLD_PARALLEL_EPISODES: "2"  # 2-6, about 2-4 MB/s each
     #   ANIWORLD_NO_FALLBACK_ON_BLOCK: "0"
-    #   ANIWORLD_SMOOTH_BANDWIDTH: "0"  # show the 10-second average speed
+    #   ANIWORLD_SMOOTH_BANDWIDTH: "0"  # "1" shows the 10-second average speed
 
     #   # Output files
     #   ANIWORLD_NAMING_TEMPLATE: "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"

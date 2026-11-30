@@ -353,8 +353,7 @@ class _ProgressTracker:
         self._common = _common()
         # Segments arrive on pool threads; report into the caller's slot.
         self._slot = self._common._ffmpeg_progress.key()
-        self._rate = self._common.RateMeter()
-        self._rate.add(0)
+        self._rate = self._common.RateMeter(start_bytes=0)
         self._bandwidth = ""
 
     def advance(self, chunk_size):

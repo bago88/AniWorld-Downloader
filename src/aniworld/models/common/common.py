@@ -564,12 +564,15 @@ class RateMeter:
     smoothing on, the shown rate is the average over the last ten seconds.
     """
 
-    def __init__(self, window=None):
-        if window is None:
-            window = SMOOTH_RATE_SECONDS if smooth_rate_enabled() else 0.5
-        self._window = window
-        self._smooth = window >= 1
+    LIVE_SECONDS = 0.5
+
+    def __init__(self, smooth=None, start_bytes=None):
+        self._smooth = smooth_rate_enabled() if smooth is None else smooth
+        self._window = SMOOTH_RATE_SECONDS if self._smooth else self.LIVE_SECONDS
+        self._min_span = 1 if self._smooth else self.LIVE_SECONDS
         self._samples = deque()
+        if start_bytes is not None:
+            self.add(start_bytes)
 
     def add(self, total_bytes, now=None):
         now = time.monotonic() if now is None else now
@@ -582,7 +585,7 @@ class RateMeter:
             return ""
         (start, first), (end, last) = self._samples[0], self._samples[-1]
         span = end - start
-        if span < (1 if self._smooth else self._window):
+        if span < self._min_span:
             return ""
         rate = max(last - first, 0) / span
         # The live rate keeps the last shown value while no new data arrived.
@@ -723,7 +726,7 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
     stderr_lines = []  # collect non-progress stderr lines for error reporting
     last_frame = None
     last_time = None
-    rate = RateMeter()
+    rate = RateMeter(start_bytes=0)
     last_change = time.monotonic()
     total_duration = 0.0
     cancelled = False
@@ -950,7 +953,7 @@ def _download_direct_http(episode_path, stream_url, file_name):
 
         total = int(resp.headers.get("Content-Length", 0))
         downloaded = 0
-        rate = RateMeter()
+        rate = RateMeter(start_bytes=0)
 
         _reset_ffmpeg_progress(active=True)
 
