@@ -310,6 +310,42 @@ def test_only_failed_or_cancelled_can_be_retried(queue_item, status):
     assert db.requeue_item(queue_id) is False
 
 
+def test_a_partly_failed_item_retries_only_its_failed_episodes(queue_item):
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2", "https://x/ep3"])
+    db.set_queue_status(queue_id, "completed")
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep2", "error": "boom"}])
+
+    assert db.requeue_item(queue_id) is True
+    item = db.get_queue_item(queue_id)
+    assert item["status"] == "queued"
+    assert json.loads(item["episodes"]) == ["https://x/ep2"]
+    assert item["total_episodes"] == 1
+    assert item["errors"] == "[]"
+
+
+def test_a_partly_failed_retry_keeps_the_extras_of_its_entries(queue_item):
+    entries = [
+        {"url": "https://x/ch1", "mangafire_format": "cbz"},
+        {"url": "https://x/ch2", "mangafire_format": "cbz"},
+    ]
+    queue_id = queue_item(episodes=entries)
+    db.set_queue_status(queue_id, "completed")
+    db.update_queue_errors(queue_id, [{"url": "https://x/ch1", "error": "boom"}])
+
+    db.requeue_item(queue_id)
+    assert json.loads(db.get_queue_item(queue_id)["episodes"]) == entries[:1]
+
+
+def test_a_failed_item_retries_every_episode(queue_item):
+    urls = ["https://x/ep1", "https://x/ep2"]
+    queue_id = queue_item(episodes=urls)
+    db.set_queue_status(queue_id, "failed")
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep1", "error": "boom"}])
+
+    db.requeue_item(queue_id)
+    assert json.loads(db.get_queue_item(queue_id)["episodes"]) == urls
+
+
 def test_retrying_a_missing_item_is_false():
     assert db.requeue_item(4242) is False
 

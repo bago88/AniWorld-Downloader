@@ -111,3 +111,26 @@ def test_disabling_the_bot_cancels_a_pending_start(bot):
     assert not stopping.is_alive() and not thread.is_alive()
     assert not logged_in.is_set()
     assert discord_bot._state["client"] is None
+
+
+def test_a_complete_download_is_announced_as_available():
+    dm, title, text, _ = discord_bot._completion_messages(
+        {"language": "en"}, "Frieren", "German Dub", 0, 12
+    )
+    assert "is now available" in dm
+    assert title == "Frieren is now available!"
+    assert "failed" not in text
+
+
+@pytest.mark.parametrize(
+    ("language", "wanted"),
+    (("en", "2 of 12 episodes failed"), ("de", "2 von 12 Episoden")),
+)
+def test_a_partly_failed_download_says_how_many_failed(language, wanted):
+    dm, title, text, colour = discord_bot._completion_messages(
+        {"language": language}, "Frieren", "German Dub", 2, 12
+    )
+    assert wanted in dm
+    assert wanted in text
+    assert "available!" not in title
+    assert colour != 0x22C55E

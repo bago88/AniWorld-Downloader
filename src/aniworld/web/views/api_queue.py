@@ -173,7 +173,7 @@ def move_item(queue_id):
 
 
 def retry_item(queue_id):
-    """Re-queue a failed or cancelled item, e.g. after solving the kinox captcha."""
+    """Re-queue a failed, cancelled or partly failed item, e.g. after a captcha."""
     if not db.requeue_item(queue_id):
         return jsonify({"error": "Item not found or not retryable"}), 400
     worker.ensure_started()

@@ -132,10 +132,17 @@ def _fetch_text(url, headers):
     return resp.text
 
 
-def _fetch_bytes(url, headers):
-    """Fetch a URL, retrying transient failures."""
+def _fetch_bytes(url, headers, stop=None):
+    """Fetch a URL, retrying transient failures.
+
+    Setting `stop` ends the retries early: the download it belongs to has
+    already failed or was cancelled.
+    """
+    stop = stop or threading.Event()
     last_error = None
     for attempt in range(SEGMENT_RETRIES):
+        if stop.is_set():
+            raise _common().DownloadCancelled("Download stopped")
         try:
             resp = _session().get(url, headers=headers, timeout=SEGMENT_TIMEOUT)
             resp.raise_for_status()
@@ -146,7 +153,7 @@ def _fetch_bytes(url, headers):
         except Exception as err:
             last_error = err
             if attempt < SEGMENT_RETRIES - 1:
-                time.sleep(2**attempt)
+                stop.wait(2**attempt)
     raise RuntimeError(f"failed to fetch {url}: {last_error}") from last_error
 
 
@@ -392,13 +399,15 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
     """
     common = _common()
     queue_id = common._download_queue_id()
-    cancelled = threading.Event()
+    # Set once the download has failed or was force cancelled, so every
+    # worker drops what it is doing instead of fetching segments nobody reads.
+    stop = threading.Event()
 
     def check_cancelled():
-        if queue_id is not None and (
-            cancelled.is_set() or common._force_cancel_requested(queue_id)
-        ):
-            cancelled.set()
+        if stop.is_set():
+            raise common.DownloadCancelled("Download stopped")
+        if queue_id is not None and common._force_cancel_requested(queue_id):
+            stop.set()
             raise common.DownloadCancelled("Download cancelled")
 
     check_cancelled()
@@ -419,7 +428,7 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
             if uri in key_cache:
                 return key_cache[uri]
         check_cancelled()
-        data = _fetch_bytes(uri, headers)
+        data = _fetch_bytes(uri, headers, stop)
         if len(data) != 16:
             raise HLSUnsupported(f"AES key has {len(data)} bytes, expected 16")
         with key_cache_lock:
@@ -429,7 +438,7 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
     def _fetch_segment(segment):
         check_cancelled()
         uri, key, sequence = segment
-        data = _fetch_bytes(uri, headers)
+        data = _fetch_bytes(uri, headers, stop)
         if key is None:
             return data
         return _decrypt_segment(data, _key_bytes(key.uri), _resolve_iv(key, sequence))
@@ -439,7 +448,7 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
     with open(output_path, "wb") as handle:
         if init_uri:
             check_cancelled()
-            handle.write(_fetch_bytes(init_uri, headers))
+            handle.write(_fetch_bytes(init_uri, headers, stop))
 
         if concurrency == 1:
             for segment in segments:
@@ -455,28 +464,27 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
         pending = deque()
         next_index = 0
 
-        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        pool = ThreadPoolExecutor(max_workers=concurrency)
+        try:
             while next_index < len(segments) and len(pending) < window:
                 pending.append(pool.submit(_fetch_segment, segments[next_index]))
                 next_index += 1
 
-            try:
-                while pending:
-                    chunk = pending.popleft().result()
-                    if cancelled.is_set():
-                        check_cancelled()
-                    handle.write(chunk)
-                    tracker.advance(len(chunk))
-                    if next_index < len(segments):
-                        pending.append(
-                            pool.submit(_fetch_segment, segments[next_index])
-                        )
-                        next_index += 1
-                check_cancelled()
-            except common.DownloadCancelled:
-                for future in pending:
-                    future.cancel()
-                raise
+            while pending:
+                chunk = pending.popleft().result()
+                if stop.is_set():
+                    check_cancelled()
+                handle.write(chunk)
+                tracker.advance(len(chunk))
+                if next_index < len(segments):
+                    pending.append(pool.submit(_fetch_segment, segments[next_index]))
+                    next_index += 1
+            check_cancelled()
+        except BaseException:
+            stop.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown()
 
     return output_path
 

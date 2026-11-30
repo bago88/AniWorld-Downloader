@@ -730,10 +730,53 @@ def cancel_flags(queue_id):
     return bool(item["cancel_requested"]), bool(item["force_cancelled"])
 
 
+def _failed_urls(item):
+    try:
+        errors = json.loads(item["errors"] or "[]")
+    except ValueError:
+        return set()
+    return {error.get("url") for error in errors if isinstance(error, dict)} - {None}
+
+
+def _entry_url(entry):
+    if isinstance(entry, dict):
+        return (entry.get("url") or "").strip()
+    return str(entry)
+
+
+def _is_partly_failed(item):
+    """A completed item that still lists errors: some of its episodes failed."""
+    return item["status"] == "completed" and bool(_failed_urls(item))
+
+
 def requeue_item(queue_id):
+    """Queue a failed, cancelled or partly failed item again.
+
+    A partly failed item only gets its failed episodes back, the rest are on
+    disk already.
+    """
     with session() as conn:
-        item = _row(conn, "SELECT status FROM download_queue WHERE id = ?", (queue_id,))
-        if not item or item["status"] not in ("failed", "cancelled"):
+        item = _row(
+            conn,
+            "SELECT status, episodes, errors FROM download_queue WHERE id = ?",
+            (queue_id,),
+        )
+        if not item:
+            return False
+        if _is_partly_failed(item):
+            failed = _failed_urls(item)
+            entries = [
+                entry
+                for entry in json.loads(item["episodes"])
+                if _entry_url(entry) in failed
+            ]
+            if entries:
+                conn.execute(
+                    "UPDATE download_queue SET episodes = ?, total_episodes = ? "
+                    "WHERE id = ?",
+                    (json.dumps(entries), len(entries), queue_id),
+                )
+        elif item["status"] not in ("failed", "cancelled"):
             return False
         conn.execute(
             "UPDATE download_queue SET status = 'queued', errors = '[]', "

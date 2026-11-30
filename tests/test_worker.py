@@ -35,6 +35,7 @@ class Calls(list):
     """What the worker did, plus the status _process ended the item with."""
 
     status = None
+    discord_failed = None
 
 
 @pytest.fixture
@@ -49,9 +50,12 @@ def run_worker(monkeypatch):
             return FakeProvider(), FakeEpisode(url, wanted, on_download)
 
         monkeypatch.setattr(worker, "_build_episode", build)
-        monkeypatch.setattr(
-            worker, "_notify_discord", lambda item: calls.append("discord")
-        )
+
+        def notify(item, failed=0):
+            calls.append("discord")
+            calls.discord_failed = failed
+
+        monkeypatch.setattr(worker, "_notify_discord", notify)
         calls.status = worker._process(db.get_queue_item(queue_id))
         return calls
 
@@ -193,6 +197,27 @@ def test_one_bad_episode_does_not_stop_the_rest(queue_item, run_worker):
     item = db.get_queue_item(queue_id)
     assert item["status"] == "completed", "a partial success is not a failure"
     assert len(json.loads(item["errors"])) == 1
+
+
+def test_a_partly_failed_item_retries_only_the_failed_episodes(queue_item, run_worker):
+    urls = ["https://x/ep1", "https://x/ep2", "https://x/ep3"]
+    queue_id = queue_item(episodes=urls)
+    db.set_queue_status(queue_id, "running")
+    first_run = len(
+        run_worker(
+            queue_id,
+            behaviour=lambda url: RuntimeError("boom") if url.endswith("ep2") else None,
+        )
+    )
+
+    assert db.requeue_item(queue_id) is True
+    db.set_queue_status(queue_id, "running")
+    calls = run_worker(queue_id)
+
+    assert [c["url"] for c in calls[first_run:]] == ["https://x/ep2"]
+    item = db.get_queue_item(queue_id)
+    assert item["status"] == "completed"
+    assert item["errors"] == "[]"
 
 
 def test_only_an_all_round_failure_marks_the_item_failed(queue_item, run_worker):
@@ -372,6 +397,17 @@ def test_a_discord_request_is_announced_when_it_finishes(queue_item, run_worker)
     queue_id = queue_item(episodes=["https://x/ep1"], source="discord")
     db.set_queue_status(queue_id, "running")
     assert "discord" in run_worker(queue_id)
+
+
+def test_a_partly_failed_discord_request_says_how_many_failed(queue_item, run_worker):
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2"], source="discord")
+    db.set_queue_status(queue_id, "running")
+    calls = run_worker(
+        queue_id,
+        behaviour=lambda url: RuntimeError("boom") if url.endswith("ep2") else None,
+    )
+    assert "discord" in calls
+    assert calls.discord_failed == 1
 
 
 def test_a_manual_download_is_not_announced(queue_item, run_worker):

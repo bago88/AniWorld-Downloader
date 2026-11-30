@@ -270,6 +270,14 @@ def test_retry(client, queue_item):
     assert db.get_queue_item(queue_id)["status"] == "queued"
 
 
+def test_a_partly_failed_item_can_be_retried(client, queue_item):
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2"])
+    db.set_queue_status(queue_id, "completed")
+    db.update_queue_errors(queue_id, [{"url": "https://x/ep1", "error": "boom"}])
+    assert client.post(f"/api/queue/{queue_id}/retry").status_code == 200
+    assert db.get_queue_item(queue_id)["total_episodes"] == 1
+
+
 def test_retrying_something_that_did_not_fail_is_refused(client, queue_item):
     queue_id = queue_item()
     response = client.post(f"/api/queue/{queue_id}/retry")
