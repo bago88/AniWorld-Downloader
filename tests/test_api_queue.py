@@ -202,6 +202,27 @@ def test_progress_carries_the_numbers_the_queue_shows(client, queue_item):
     assert progress["active"] is True
 
 
+def test_the_download_widget_poll_has_running_row_counts_and_progress(
+    client, queue_item
+):
+    """download-widget.js polls exactly this, the nav badge reads its counts."""
+    first = queue_item("Naruto", episodes=["ep1", "ep2"])
+    second = queue_item("Bleach")
+    queue_item("One Piece")
+    db.set_queue_status(first, "running")
+    db.set_queue_status(second, "running")
+
+    body = client.get("/api/queue?status=running&limit=1").get_json()
+
+    assert len(body["items"]) == 1
+    assert body["items"][0]["status"] == "running"
+    assert body["items"][0]["total_episodes"] == 2
+    assert "current_episode" in body["items"][0]
+    assert body["total"] == 2, "the card shows the rest as +N more"
+    assert body["counts"]["active"] == 3
+    assert set(body["ffmpeg_progress"]) >= {"percent", "bandwidth", "active"}
+
+
 def test_an_empty_queue_is_an_empty_list(client):
     assert client.get("/api/queue").get_json()["items"] == []
 

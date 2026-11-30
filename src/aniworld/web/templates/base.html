@@ -98,7 +98,40 @@
 
   <div class="toast" id="toast" role="status"></div>
 
+  {% set show_download_widget = download_widget_enabled and page_name != 'queue' %}
+  {% if show_download_widget %}
+  <aside class="download-widget" id="downloadWidget" hidden>
+    <a class="download-widget-body" href="{{ url_for('pages.queue') }}" data-i18n-title="widget.open_queue"
+      title="Open the queue">
+      <span class="download-widget-head">
+        <span class="download-widget-label" data-i18n="widget.title">Download</span>
+        <span class="download-widget-mini" data-widget-percent>0%</span>
+        <i class="fa-solid fa-download download-widget-icon" aria-hidden="true"></i>
+      </span>
+      <span class="download-widget-title" data-widget-title></span>
+      <span class="download-widget-meta" data-widget-meta></span>
+      <span class="progress-track"><span class="progress-fill" data-widget-fill></span></span>
+      <span class="progress-stats">
+        <span><span data-i18n="widget.downloading">Downloading...</span> <span data-widget-percent>0%</span></span>
+        <span data-widget-speed></span>
+      </span>
+    </a>
+    <div class="download-widget-controls">
+      <button type="button" class="download-widget-btn" data-widget-collapse data-i18n-title="widget.collapse"
+        title="Collapse" aria-expanded="true">
+        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="download-widget-btn" data-widget-hide data-i18n-title="widget.hide" title="Hide">
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+      </button>
+    </div>
+  </aside>
+  {% endif %}
+
   <script src="{{ url_for('static', filename='common.js') }}?v={{ app_version }}"></script>
+  {% if show_download_widget %}
+  <script src="{{ url_for('static', filename='download-widget.js') }}?v={{ app_version }}"></script>
+  {% endif %}
   <script src="{{ url_for('static', filename='queue-badge.js') }}?v={{ app_version }}"></script>
   {% if custom_shader_version and request.args.get('nocss') != '1' %}
   <script src="{{ url_for('static', filename='shader.js') }}?v={{ app_version }}" defer></script>

@@ -9,14 +9,21 @@
   const badge = document.getElementById("queueBadge");
   const INTERVAL = 10000;
 
+  // The optional download widget rides along: it may ask for a URL that
+  // carries the counts plus the running row, and for a faster pace.
+  const widget = window.downloadWidget || null;
+
   async function refreshBadge() {
     if (document.hidden) return;
-    let counts;
+    let data;
     try {
-      counts = (await apiFetch("/api/queue/counts", { timeoutMs: 8000 })).counts || {};
+      const url = (widget && widget.pollUrl()) || "/api/queue/counts";
+      data = await apiFetch(url, { timeoutMs: 8000 });
     } catch (error) {
       return; // a stale badge is not worth interrupting anyone over
     }
+    if (widget) widget.update(data);
+    const counts = data.counts || {};
 
     const active = counts.active || 0;
     // themes hang off these, so they are set even when the badge is missing
@@ -35,6 +42,13 @@
     if (!document.hidden) refreshBadge();
   });
 
-  refreshBadge();
-  setInterval(refreshBadge, INTERVAL);
+  async function poll() {
+    try {
+      await refreshBadge();
+    } finally {
+      setTimeout(poll, (widget && widget.pollDelay()) || INTERVAL);
+    }
+  }
+
+  poll();
 })();

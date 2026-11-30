@@ -104,6 +104,13 @@
       "queue.status.failed": "Fehler",
       "queue.status.cancelled": "Abgebrochen",
       "queue.status.stopping": "Stoppt nach dieser Episode",
+      "widget.title": "Download",
+      "widget.downloading": "Lädt herunter...",
+      "widget.more": "+{n} weitere",
+      "widget.open_queue": "Warteschlange öffnen",
+      "widget.hide": "Ausblenden",
+      "widget.collapse": "Einklappen",
+      "widget.expand": "Ausklappen",
       "queue.force_cancel": "Sofort abbrechen",
       "queue.took": "hat {time} gedauert",
       "queue.active_for": "läuft seit {time}",
@@ -171,6 +178,9 @@
       "settings.show_all_languages": "Immer alle Sprachen anbieten",
       "settings.show_all_languages_hint":
         "Die Sprachauswahl zeigt normalerweise nur, was die erste Folge eines Titels hat. Schalte das ein, wenn eine spätere Folge eine Sprache dazubekommt. Folgen ohne die gewählte Sprache schlagen beim Download fehl.",
+      "settings.download_widget": "Download-Fortschritt auf jeder Seite zeigen",
+      "settings.download_widget_hint":
+        "Eine kleine Karte in der Ecke zeigt den laufenden Download, während du weitersuchst. Ein Klick öffnet die Warteschlange.",
       "settings.enable_htv_hint": "Erwachsenen-Animation. Standardmäßig aus.",
       "settings.enable_hentaitv_hint":
         "Erwachsenen-Animation mit englischen Untertiteln. Standardmäßig aus.",

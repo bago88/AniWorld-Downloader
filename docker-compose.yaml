@@ -30,6 +30,7 @@ services:
     #   ANIWORLD_UI_LANGUAGE: "en"  # en | de
     #   ANIWORLD_ENABLE_LIBRARY: "1"
     #   ANIWORLD_SHOW_ALL_LANGUAGES: "0"
+    #   ANIWORLD_DOWNLOAD_WIDGET: "0"  # Floating download progress card
 
     #   # Web UI sites
     #   ANIWORLD_ENABLE_ANIWORLD: "1"

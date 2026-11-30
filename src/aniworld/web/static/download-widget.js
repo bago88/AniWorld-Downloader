@@ -1,0 +1,126 @@
+/* The floating card with the running download, on every page but the queue.
+ *
+ * It has no poller of its own. queue-badge.js asks it which URL to poll and
+ * how soon, then hands every answer to update().
+ */
+
+(function () {
+  const card = document.getElementById("downloadWidget");
+  if (!card) return;
+
+  const ACTIVE_DELAY = 2000;
+  const STORAGE_KEY = "downloadWidget";
+  // One running row is all the card shows; "total" counts the rest
+  const POLL_URL = "/api/queue?status=running&limit=1";
+
+  const fill = card.querySelector("[data-widget-fill]");
+  const titleNode = card.querySelector("[data-widget-title]");
+  const metaNode = card.querySelector("[data-widget-meta]");
+  const speedNode = card.querySelector("[data-widget-speed]");
+  const percentNodes = card.querySelectorAll("[data-widget-percent]");
+  const collapseBtn = card.querySelector("[data-widget-collapse]");
+  const hideBtn = card.querySelector("[data-widget-hide]");
+
+  let running = false;
+
+  card.style.setProperty("--progress-step", `${ACTIVE_DELAY + 200}ms`);
+
+  function readState() {
+    try {
+      return sessionStorage.getItem(STORAGE_KEY) || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function saveState(value) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY, value);
+    } catch (error) {
+      // private mode: the choice just lasts until the next page load
+    }
+  }
+
+  let state = readState();
+
+  function isDismissed() {
+    return state === "hidden";
+  }
+
+  function applyCollapsed() {
+    const collapsed = state === "collapsed";
+    card.classList.toggle("is-collapsed", collapsed);
+    collapseBtn.setAttribute("aria-expanded", String(!collapsed));
+    // i18n.js translates titles once more on load, so it has to see the new key
+    collapseBtn.dataset.i18nTitle = collapsed ? "widget.expand" : "widget.collapse";
+    collapseBtn.title = t(collapseBtn.dataset.i18nTitle, collapsed ? "Expand" : "Collapse");
+  }
+
+  // Same sum as the queue page: finished episodes plus the share of the one
+  // ffmpeg is writing right now, over the episodes in the item.
+  function itemPercent(item, ffmpeg) {
+    const count = item.total_episodes || 1;
+    const done = item.current_episode || 0;
+    const partial = ffmpeg.active ? (ffmpeg.percent || 0) / 100 : 0;
+    return Math.min(100, Math.round(((done + partial) / count) * 100));
+  }
+
+  function metaLine(item, others) {
+    const parts = [];
+    if (item.total_episodes > 1) {
+      parts.push(
+        t("queue.episode_of", "Episode {current} of {total}", {
+          current: Math.min((item.current_episode || 0) + 1, item.total_episodes),
+          total: item.total_episodes
+        })
+      );
+    }
+    if (others > 0) parts.push(t("widget.more", "+{n} more", { n: others }));
+    return parts.join(" · ");
+  }
+
+  function show(item, total, ffmpeg) {
+    const percent = itemPercent(item, ffmpeg);
+    titleNode.textContent = item.title || "";
+    metaNode.textContent = metaLine(item, total - 1);
+    metaNode.hidden = !metaNode.textContent;
+    fill.style.width = `${percent}%`;
+    percentNodes.forEach((node) => {
+      node.textContent = `${percent}%`;
+    });
+    speedNode.textContent = (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    card.hidden = false;
+  }
+
+  function update(data) {
+    const items = data.items || [];
+    running = items.length > 0;
+    if (!running || isDismissed()) {
+      card.hidden = true;
+      return;
+    }
+    show(items[0], data.total || items.length, data.ffmpeg_progress || {});
+  }
+
+  collapseBtn.addEventListener("click", () => {
+    state = state === "collapsed" ? "" : "collapsed";
+    saveState(state);
+    applyCollapsed();
+  });
+
+  hideBtn.addEventListener("click", () => {
+    state = "hidden";
+    saveState(state);
+    card.hidden = true;
+    running = false;
+  });
+
+  applyCollapsed();
+
+  window.downloadWidget = {
+    // null hands the poller back to the plain counts and its usual pace
+    pollUrl: () => (isDismissed() ? null : POLL_URL),
+    pollDelay: () => (running && !isDismissed() ? ACTIVE_DELAY : null),
+    update
+  };
+})();

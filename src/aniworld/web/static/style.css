@@ -2483,6 +2483,146 @@ details.advanced summary:hover {
   display: block;
 }
 
+/* ===== Download widget =====
+   Opt-in floating card with the running download. Sits under the toast and
+   the dialogs, and steps aside entirely while a dialog is open. */
+.download-widget {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  width: min(300px, calc(100vw - 32px));
+  padding: 12px 8px 12px 14px;
+  background: var(--surface-toast);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+}
+
+.download-widget[hidden],
+.download-widget [hidden],
+body[data-modal="open"] .download-widget {
+  display: none;
+}
+
+.download-widget-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.download-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-strong);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.download-widget-icon {
+  margin-left: auto;
+  color: var(--purple);
+}
+
+.download-widget-title,
+.download-widget-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.download-widget-title {
+  margin-top: 4px;
+  font-size: 0.82rem;
+}
+
+.download-widget-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.download-widget .progress-track {
+  display: block;
+  margin-top: 8px;
+}
+
+.download-widget .progress-fill {
+  display: block;
+  width: 0;
+}
+
+.download-widget-mini {
+  display: none;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.download-widget-controls {
+  display: flex;
+  flex-direction: column;
+}
+
+.download-widget-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.download-widget-btn:hover,
+.download-widget-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.download-widget-body:hover .download-widget-label,
+.download-widget-body:focus-visible .download-widget-label {
+  text-decoration: underline;
+}
+
+.download-widget.is-collapsed {
+  width: auto;
+  align-items: center;
+  padding: 6px 6px 6px 14px;
+}
+
+.download-widget.is-collapsed .download-widget-mini {
+  display: inline;
+}
+
+.download-widget.is-collapsed .download-widget-title,
+.download-widget.is-collapsed .download-widget-meta,
+.download-widget.is-collapsed .progress-track,
+.download-widget.is-collapsed .progress-stats {
+  display: none;
+}
+
+.download-widget.is-collapsed .download-widget-controls {
+  flex-direction: row;
+}
+
+.download-widget.is-collapsed [data-widget-collapse] i {
+  transform: rotate(180deg);
+}
+
+/* On a phone the card spans the width, so leave room to scroll past it */
+@media (max-width: 600px) {
+  body:has(.download-widget:not([hidden])) .page {
+    padding-bottom: 140px;
+  }
+}
+
 /* ===== Auth pages ===== */
 .auth-body {
   align-items: center;
