@@ -1255,3 +1255,46 @@ def test_an_older_row_for_another_file_is_ignored(tmp_path, monkeypatch, video):
 
     assert episode_url_from_file(video) == other
     assert probe.call_count == 1
+
+
+@pytest.mark.usefixtures("untagged_downloads")
+def test_retries_and_fallbacks_probe_the_existing_file_once(
+    model, tmp_path, monkeypatch, download_platform
+):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
+    (tmp_path / "Example S02E001.mkv").touch()
+    episode = make_episode(model, tmp_path)
+    monkeypatch.setattr(
+        type(episode), "provider_attempt_order", lambda self: ("VOE", "Filemoon")
+    )
+    monkeypatch.setattr(common, "_set_selected_provider", lambda *args: None)
+    monkeypatch.setattr(common, "_reset_provider_resolution_cache", lambda self: None)
+    monkeypatch.setattr(
+        type(episode),
+        "stream_url",
+        property(Mock(side_effect=RuntimeError("hoster down"))),
+    )
+    check = Mock(
+        return_value={"exists": True, "audio_langs": set(), "video_langs": {"und"}}
+    )
+    monkeypatch.setattr(common, "check_downloaded", check)
+
+    with pytest.raises(RuntimeError, match="hoster down"):
+        episode.download()
+    assert check.call_count == 1
+
+
+def test_the_download_check_probes_again_once_the_file_changes(tmp_path, monkeypatch):
+    file = tmp_path / "episode.mkv"
+    check = Mock(side_effect=lambda path: {"exists": path.exists()})
+    monkeypatch.setattr(common, "check_downloaded", check)
+    downloaded = common._DownloadCheck()
+
+    assert downloaded(file) == {"exists": False}
+    assert downloaded(file) == {"exists": False}
+    file.write_bytes(b"audio")
+    assert downloaded(file) == {"exists": True}
+    assert downloaded(file) == {"exists": True}
+    file.write_bytes(b"audio and video")
+    downloaded(file)
+    assert check.call_count == 3
