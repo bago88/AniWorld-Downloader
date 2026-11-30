@@ -427,10 +427,16 @@ def test_the_settings_can_be_downloaded_as_an_env_file(client):
 def test_the_export_holds_what_is_running(client):
     client.put(
         "/api/settings",
-        json={"enable_kinox": True, "ui_language": "de", "autosync_interval": "6h"},
+        json={
+            "enable_kinox": True,
+            "ui_language": "de",
+            "autosync_interval": "6h",
+            "parallel_hls": True,
+        },
     )
     body = client.get("/api/settings/env").get_data(as_text=True)
     assert "ANIWORLD_ENABLE_KINOX=1" in body
+    assert "ANIWORLD_PARALLEL_HLS=1" in body
     assert "ANIWORLD_UI_LANGUAGE=de" in body
     assert "ANIWORLD_AUTOSYNC_INTERVAL=6h" in body
 

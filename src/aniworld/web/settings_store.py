@@ -473,6 +473,7 @@ def read_settings():
         "autosync_schedule": autosync_schedule_description(),
         "path_preview": preview_paths(),
         "movie_folder": _flag("ANIWORLD_MOVIE_FOLDER", "1"),
+        "parallel_hls": _flag("ANIWORLD_PARALLEL_HLS"),
         "ui_language": ui_language(),
         "output_format": output_format(),
         "provider_fallback_order": list(get_provider_fallback_order(WORKING_PROVIDERS)),
@@ -504,6 +505,7 @@ _BOOL_SETTINGS = {
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
     "autosync_new_only": "ANIWORLD_AUTOSYNC_NEW_ONLY",
     "movie_folder": "ANIWORLD_MOVIE_FOLDER",
+    "parallel_hls": "ANIWORLD_PARALLEL_HLS",
     **{f"enable_{site}": site_env_key(site) for site in SITE_KEYS},
 }
 
@@ -686,6 +688,10 @@ def _env_sections():
                 (
                     "ANIWORLD_MOVIE_FOLDER",
                     _one_or_zero(_flag("ANIWORLD_MOVIE_FOLDER", "1")),
+                ),
+                (
+                    "ANIWORLD_PARALLEL_HLS",
+                    _one_or_zero(_flag("ANIWORLD_PARALLEL_HLS")),
                 ),
             ],
         ),
