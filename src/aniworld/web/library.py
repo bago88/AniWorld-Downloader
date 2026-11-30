@@ -1,11 +1,14 @@
 """Library browsing.
 
 Everything is loaded on demand: listing the locations only checks that the
-directories exist, opening a location lists its folder names, and only opening
-a single title walks that one folder. Nothing ever scans the whole tree.
+directories exist, opening a location lists its folder names and peeks into
+each title only as far as needed to tell series from movies, and only opening
+a single title walks that one folder completely.
 """
 
+import os
 import shutil
+import time
 
 from ..logger import get_logger
 from . import db, paths
@@ -121,24 +124,51 @@ def _movie_files(target):
     return files
 
 
+# Default templates put movies in the title folder and episodes one level
+# below it. Two more levels leave room for custom templates without letting a
+# deep or looping tree stall the library page.
+CLASSIFY_MAX_DEPTH = 3
+
+
+def _file_names(folder, max_depth):
+    """Names of the files below `folder`, one directory listing at a time.
+
+    `os.scandir` knows from the listing itself which entries are folders, so
+    unlike `rglob` + `is_file()` no file is ever stat-ed on its own.
+    """
+    pending = [(folder, 0)]
+    while pending:
+        current, depth = pending.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if not entry.is_dir():
+                        yield entry.name
+                    elif depth < max_depth:
+                        pending.append((entry.path, depth + 1))
+        except OSError as exc:
+            logger.debug("Could not read %s: %s", current, exc)
+
+
 def classify_title(target):
     """Whether a title folder has numbered seasons, movie files, or both.
 
     A folder-scoped walk (only this title, never the whole tree), used to
     sort a title into the "series" and/or "movies" groups in the library
-    view. In-progress (.temp_) files count too: they already carry the
-    SxxExx marker, or lack of it, in their filename, so classification does
-    not have to wait for the download to finish.
+    view. It stops as soon as both are found. In-progress (.temp_) files
+    count too: they already carry the SxxExx marker, or lack of it, in their
+    filename, so classification does not have to wait for the download to
+    finish.
     """
     has_series = False
     has_movies = False
-    for file in target.rglob("*"):
-        if not file.is_file():
-            continue
-        if EPISODE_RE.search(file.name):
+    for name in _file_names(target, CLASSIFY_MAX_DEPTH):
+        if EPISODE_RE.search(name):
             has_series = True
-        elif file.suffix.lower() in VIDEO_EXTENSIONS:
+        elif os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS:
             has_movies = True
+        if has_series and has_movies:
+            break
     return has_series, has_movies
 
 
@@ -329,6 +359,7 @@ def list_titles_with_meta(custom_path_id=None, lang_folder=None):
     A title can be both (e.g. a series with a bonus film in the same
     folder), so this is a list of categories per title, not a single value.
     """
+    started = time.monotonic()
     base = _resolve_base(custom_path_id, lang_folder)
     titles = list_titles(custom_path_id, lang_folder)
 
@@ -342,6 +373,9 @@ def list_titles_with_meta(custom_path_id=None, lang_folder=None):
         if not categories:
             categories = ["series"]
         result.append({"folder": folder, "categories": categories})
+    logger.info(
+        "Library scan: %d titles in %.2f s", len(result), time.monotonic() - started
+    )
     return result
 
 
