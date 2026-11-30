@@ -608,7 +608,9 @@ def test_two_queue_items_keep_their_own_progress_and_cancel(work, cdn, monkeypat
         assert set(progress) == {1, 2}
         assert all(progress[qid]["active"] for qid in (1, 2))
         assert all(progress[qid]["time"] == "5/20 segments" for qid in (1, 2))
+        # Item 1 sees the cancel while it still waits for segment 5
         cancel_first.set()
+        threads[0].join(5)
     finally:
         release.set()
         for thread in threads:

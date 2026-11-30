@@ -468,8 +468,12 @@ class _EpisodeScheduler:
         self.jobs = []
 
     def _fill_slots(self):
-        limit = _parallel_episodes()
-        while len(self.downloads) < limit:
+        while True:
+            # Read every round, so switching parallel downloads off claims
+            # nothing new even while this loop is filling slots
+            limit = _parallel_episodes()
+            if len(self.downloads) >= limit:
+                break
             job = self._next_startable_job()
             if job:
                 self._start(job)
