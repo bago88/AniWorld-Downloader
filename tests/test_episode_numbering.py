@@ -1340,3 +1340,15 @@ def test_syncplay_room_stays_the_same_with_old_and_new_numbering(
         assert password not in rooms[0]
     else:
         assert rooms[0] == "AniWorld-Example_S02E001"
+
+
+def test_a_series_folder_that_is_gone_falls_back_to_the_template(
+    model, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title} ({year})/Season {season}/{title} S{season}E{episode}.mkv",
+    )
+    renamed_away = tmp_path / "Example (2015-2020)"
+    episode = make_episode(model, tmp_path, series_folder=renamed_away)
+    assert episode._episode_path.parent.parent == tmp_path / "Example (2024)"

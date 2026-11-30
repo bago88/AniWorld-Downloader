@@ -67,6 +67,7 @@ services:
     #   ANIWORLD_SEASON_EPISODE_NUMBERS: "0"
     #   ANIWORLD_LANG_SEPARATION: "0"
     #   ANIWORLD_MOVIE_FOLDER: "1"
+    #   ANIWORLD_UPDATE_FOLDER_YEARS: "0"  # "1" renames series folders to the current year range
     #   ANIWORLD_VIDEO_CODEC: "copy"
 
     #   # Auto-Sync for series already on disk

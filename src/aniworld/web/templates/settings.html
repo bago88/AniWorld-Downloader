@@ -200,6 +200,17 @@
             mid-download. Falls back to FFmpeg when it fails. The number of connections comes from
             ANIWORLD_HLS_CONCURRENCY; 4 is a good start.
           </p>
+
+          <label class="checkbox">
+            <input type="checkbox" id="updateFolderYears" data-setting="update_folder_years"
+              aria-describedby="updateFolderYearsHint" />
+            <span data-i18n="settings.update_folder_years">Keep the year range in series folder names current</span>
+          </label>
+          <p class="hint" id="updateFolderYearsHint" data-i18n="settings.update_folder_years_hint">
+            New episodes always go into the folder a series already has. With this on, a folder like "Show (2025-2025)"
+            is renamed to "Show (2025-2026)" before a new episode is saved. Media servers that remember watched episodes
+            by file path may lose that state for the renamed series.
+          </p>
         </section>
       </section>
 

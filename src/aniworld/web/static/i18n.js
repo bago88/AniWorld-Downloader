@@ -307,6 +307,9 @@
       "settings.parallel_hls": "Parallele HLS-Downloads (VOE, Filemoon, Vidmoly)",
       "settings.parallel_hls_hint":
         "Lädt die Segmente dieser Hoster über mehrere Verbindungen und setzt den Download fort, wenn ein Stream-Link unterwegs abläuft. Bei Fehlern wird auf FFmpeg zurückgegriffen. Die Zahl der Verbindungen kommt aus ANIWORLD_HLS_CONCURRENCY, 4 ist ein guter Start.",
+      "settings.update_folder_years": "Jahreszahlen im Serienordner aktuell halten",
+      "settings.update_folder_years_hint":
+        'Neue Folgen landen immer im Ordner, den eine Serie schon hat. Ist die Option an, wird ein Ordner wie "Serie (2025-2025)" vor dem Speichern einer neuen Folge in "Serie (2025-2026)" umbenannt. Medienserver, die gesehene Folgen am Dateipfad festmachen, können diesen Status für die umbenannte Serie verlieren.',
       "settings.appearance": "Aussehen",
       "settings.custom_css_hint":
         "Eigenes CSS für alle Nutzer dieser Instanz. Schreib eigene Regeln oder hol dir ein Theme mit einer einzigen Import-Zeile. Die Anmeldeseite wird nie mitgestaltet.",
