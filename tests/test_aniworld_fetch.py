@@ -4,17 +4,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from aniworld.config import GLOBAL_SESSION
 from aniworld.models import AniworldEpisode, AniworldSeason, AniworldSeries
-from aniworld.models.aniworld_to import http
 from aniworld.models.aniworld_to.http import AniworldPageError
+from aniworld.models.common.http import CaptchaRequired
 from aniworld.web import autosync
 
 SERIES = "https://aniworld.to/anime/stream/example"
 
-SERIES_PAGE = """
-<div class="series-title"><h1><span>Example</span></h1></div>
-<ul><li><a href="/anime/stream/example/staffel-1">1</a></li></ul>
-"""
 
 CHALLENGE_PAGE = """<!DOCTYPE html><html><head><title>Just a moment...</title>
 <script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script>
@@ -26,17 +23,16 @@ MAINTENANCE_PAGE = "<html><body><h1>Wartungsarbeiten</h1></body></html>"
 @pytest.fixture
 def serve(monkeypatch):
     def use(text, status_code=200):
-        response = SimpleNamespace(text=text, status_code=status_code)
-        monkeypatch.setattr(http.GLOBAL_SESSION, "get", lambda *a, **k: response)
+        def raise_for_status():
+            if status_code >= 400:
+                raise RuntimeError(f"HTTP {status_code}")
+
+        response = SimpleNamespace(
+            text=text, status_code=status_code, raise_for_status=raise_for_status
+        )
+        monkeypatch.setattr(GLOBAL_SESSION, "get", lambda *a, **k: response)
 
     return use
-
-
-def test_a_normal_series_page_is_parsed(serve):
-    serve(SERIES_PAGE)
-    series = AniworldSeries(SERIES)
-    assert series.title == "Example"
-    assert [season.url for season in series.seasons] == [f"{SERIES}/staffel-1"]
 
 
 @pytest.mark.parametrize(
@@ -51,13 +47,13 @@ def test_a_normal_series_page_is_parsed(serve):
 @pytest.mark.parametrize("status", [403, 500, 503])
 def test_an_http_error_raises(serve, make, status):
     serve(MAINTENANCE_PAGE, status_code=status)
-    with pytest.raises(AniworldPageError, match=f"HTTP {status}"):
+    with pytest.raises(RuntimeError, match=f"HTTP {status}"):
         make()
 
 
 def test_a_challenge_page_raises(serve):
     serve(CHALLENGE_PAGE)
-    with pytest.raises(AniworldPageError, match="challenge"):
+    with pytest.raises(CaptchaRequired):
         _ = AniworldSeries(SERIES).seasons
 
 

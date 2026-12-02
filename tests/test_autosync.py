@@ -1107,16 +1107,22 @@ def test_the_notice_disappears_once_separation_is_on(client, monkeypatch):
 # Queued anyway they fail at download time and come back on every run.
 # ---------------------------------------------------------------------------
 def _aniworld_row(number, *flags):
-    url = f"/anime/stream/naruto/staffel-1/episode-{number}"
-    images = "".join(
-        f'<img class="flag" src="/public/img/{flag}.svg">' for flag in flags
-    )
+    url = f"/anime/naruto/staffel-1/episode-{number}"
+    chips = []
+    for flag in flags:
+        audio, *subtitles = flag.split("-")
+        language = subtitles[0] if subtitles else audio
+        kind = "sub" if subtitles else "dub"
+        chips.append(
+            f'<span class="lang-chip lang-chip--{kind}">'
+            f'<svg><use href="#icon-flag-{language}"></use></svg></span>'
+        )
     return f"""
-        <tr itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
-          <td><meta itemprop="episodeNumber" content="{number}">
-            <a itemprop="url" href="{url}">Folge {number}</a></td>
-          <td><a href="{url}"><strong>Folge</strong> - <span>Episode {number}</span></a></td>
-          <td class="editFunctions"><a href="{url}">{images}</a></td>
+        <tr class="episode-row" onclick="window.location='{url}'">
+          <td class="episode-number-cell">{number}</td>
+          <td><strong class="episode-title-ger">Folge</strong>
+            <span class="episode-title-eng">Episode {number}</span></td>
+          <td class="episode-language-cell">{"".join(chips)}</td>
         </tr>"""
 
 
