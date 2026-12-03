@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import ffmpeg
@@ -25,6 +26,40 @@ _EPISODE_MARKER = re.compile(
     r"\[\s*(?:JP\s+)?Episode\s+([0-9]+)\s*\]|^\s*(?:JP\s+)?Episode\s+([0-9]+)\s*$",
     re.IGNORECASE,
 )
+
+# Matched on the filename rather than the naming template so files keep being
+# recognised after the template changes. A double episode, "S03E021-E022",
+# "S02E11-12" or "S01E01E02", names its last episode too.
+EPISODE_FILE_RE = re.compile(
+    r"S(\d{2,})E(\d{2,})(?:(?:-E?|E)(\d{2,}))?(?!\d)", re.IGNORECASE
+)
+# A wider span is more likely a year or a resolution than a multi-episode file
+MAX_EPISODES_PER_FILE = 4
+
+
+def episode_numbers_in_name(name):
+    """(season, episode numbers) a file name stands for, or None."""
+    match = EPISODE_FILE_RE.search(name)
+    if not match:
+        return None
+    season, first = int(match[1]), int(match[2])
+    last = int(match[3]) if match[3] else first
+    if not first < last < first + MAX_EPISODES_PER_FILE:
+        last = first
+    return season, range(first, last + 1)
+
+
+def is_multi_episode_file(path):
+    found = episode_numbers_in_name(Path(path).name)
+    return found is not None and len(found[1]) > 1
+
+
+class EpisodeInFile(NamedTuple):
+    """Owner key of one episode inside a multi-episode file."""
+
+    path: Path
+    season: int
+    number: int
 
 
 def season_episode_numbers_enabled():
@@ -211,7 +246,11 @@ def episode_file_matches_source(path, url):
 def downloaded_episode_owners(
     episodes, downloaded, *, strict=True, ambiguous_urls=None
 ):
-    """Match source tags first, optionally collecting ambiguous URLs without guessing."""
+    """Match source tags first, optionally collecting ambiguous URLs without guessing.
+
+    A multi-episode file is listed under each of its episodes and owns all of
+    them by its name, keyed by EpisodeInFile, as its tag can name only one.
+    """
     episodes = list(episodes)
     use_sources = any(hasattr(episode, "season_episode_number") for episode in episodes)
     identities = {_episode_identity(episode.url): episode.url for episode in episodes}
@@ -235,11 +274,18 @@ def downloaded_episode_owners(
         for key in downloaded
         if key[0] in seasons
     }
-    paths = [f for files in files_by_key.values() for f in files if isinstance(f, Path)]
+    paths = [
+        f
+        for files in files_by_key.values()
+        for f in files
+        if isinstance(f, Path) and not is_multi_episode_file(f)
+    ]
     sources = _read_sources(paths) if use_sources and paths else {}
     for key, files in files_by_key.items():
         urls = candidates.get(key, set())
         for file in files:
+            if isinstance(file, Path) and is_multi_episode_file(file):
+                file = EpisodeInFile(file, *key)
             source = sources.get(file)
             if source is _UNREADABLE_SOURCE:
                 # Filename fallback is safe for writes only after a successful probe.

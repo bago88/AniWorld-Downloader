@@ -7,6 +7,7 @@ from urllib.parse import quote, urlparse
 from ..config import LANG_KEY_MAP, LANG_LABELS, SUPPORTED_PROVIDERS
 from ..extractors import provider_functions
 from ..logger import get_logger
+from ..models.common.numbering import EPISODE_FILE_RE, episode_numbers_in_name
 from . import paths
 
 logger = get_logger(__name__)
@@ -212,9 +213,7 @@ def language_labels(provider_data):
 # ---------------------------------------------------------------------------
 # Downloaded episode detection
 # ---------------------------------------------------------------------------
-# Matched on the filename rather than the naming template so files keep being
-# recognised after the template changes.
-EPISODE_RE = re.compile(r"S(\d{2,})E(\d{2,})(?!\d)", re.IGNORECASE)
+EPISODE_RE = EPISODE_FILE_RE
 
 
 # clean_title strips these from a folder name, so a title still carrying them
@@ -285,14 +284,17 @@ def is_partial_download(path):
 
 
 def episode_files_in_folder(folder):
-    """Completed video files keyed by their season and episode markers."""
+    """Completed video files keyed by their season and episode markers.
+
+    A double episode file is listed under each of its episodes.
+    """
     from .library import VIDEO_EXTENSIONS
 
     found = {}
     for file in folder.rglob("*"):
-        match = EPISODE_RE.search(file.name)
+        numbers = episode_numbers_in_name(file.name)
         if (
-            not match
+            not numbers
             or is_partial_download(file)
             or file.suffix.lower() not in VIDEO_EXTENSIONS
         ):
@@ -302,8 +304,9 @@ def episode_files_in_folder(folder):
                 continue
         except OSError:
             continue
-        key = int(match.group(1)), int(match.group(2))
-        found.setdefault(key, []).append(file)
+        season, episodes = numbers
+        for episode in episodes:
+            found.setdefault((season, episode), []).append(file)
     return found
 
 

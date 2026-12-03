@@ -1834,6 +1834,23 @@ def _fetch_full_stream(
     return mode or "ffmpeg"
 
 
+def _skip_covered_episode(self):
+    """Whether a double-episode file on disk already holds this episode."""
+    from .naming import covering_multi_episode_file
+
+    if self._episode_path.exists():
+        return False
+    covering = covering_multi_episode_file(self._episode_path)
+    if covering is None:
+        return False
+    logger.info(
+        "Skipped %s: covered by double-episode file %s",
+        self._episode_path.stem,
+        covering.name,
+    )
+    return True
+
+
 def download(self):
     """Download required audio/video streams for an episode (AniWorld + serienstream.to) with retry logic."""
     from .naming import SeriesFolderHold
@@ -1878,6 +1895,8 @@ def _download(self, series_folder):
                 _forget_episode_marks()
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
                 series_folder.hold()
+                if _skip_covered_episode(self):
+                    return
                 check = downloaded(self._episode_path)
                 input_kwargs = {
                     "reconnect": 1,

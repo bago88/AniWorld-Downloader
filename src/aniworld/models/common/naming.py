@@ -11,8 +11,10 @@ from typing import NamedTuple
 from ...config import NAMING_TEMPLATE, VIDEO_EXTENSIONS, logger
 from .common import _reset_naming_cache, clean_title
 from .numbering import (
+    EPISODE_FILE_RE,
     downloaded_episode_owners,
     episode_file_matches_source,
+    episode_numbers_in_name,
     season_episode_context,
     season_episode_numbers_enabled,
 )
@@ -227,6 +229,42 @@ def existing_numbered_episode_path(episode):
     return base, path
 
 
+def covering_multi_episode_file(episode_path):
+    """A double-episode file next to episode_path that already holds its episode.
+
+    Only a file named like this episode up to its SxxExx marker counts, so a
+    flat download folder shared by several series cannot cover it.
+    """
+    episode_path = Path(episode_path)
+    wanted = episode_numbers_in_name(episode_path.name)
+    if wanted is None:
+        return None
+    season, (number, *_) = wanted
+    prefix = _name_before_marker(episode_path.name)
+    try:
+        files = sorted(episode_path.parent.iterdir())
+    except OSError:
+        return None
+    for file in files:
+        found = episode_numbers_in_name(file.name)
+        if (
+            found
+            and len(found[1]) > 1
+            and found[0] == season
+            and number in found[1]
+            and _name_before_marker(file.name) == prefix
+            and file.suffix.lower() in VIDEO_EXTENSIONS
+            and not _is_partial(file)
+            and file.is_file()
+        ):
+            return file
+    return None
+
+
+def _name_before_marker(name):
+    return name[: EPISODE_FILE_RE.search(name).start()].strip().casefold()
+
+
 def template_path(root, template, values, *, is_series, movie_folder=True):
     """Format all path components, keeping metadata inside each component."""
     template = _braced(template, values)
@@ -370,9 +408,11 @@ def _extends(old, new):
     return old_start == new_start and new_end > old_end
 
 
-def _has_unfinished_download(folder):
-    return any(
-        any(marker in path.name for marker in _PARTIAL_MARKERS)
-        or path.stem.endswith(_PARTIAL_STEMS)
-        for path in folder.rglob("*")
+def _is_partial(path):
+    return any(marker in path.name for marker in _PARTIAL_MARKERS) or (
+        path.stem.endswith(_PARTIAL_STEMS)
     )
+
+
+def _has_unfinished_download(folder):
+    return any(_is_partial(path) for path in folder.rglob("*"))
