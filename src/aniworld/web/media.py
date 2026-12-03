@@ -74,6 +74,22 @@ SITE_ORDER = (
     "mangafire",
 )
 
+# The home page tab each provider's titles open in
+PROVIDER_SITES = {
+    "AniWorld": "aniworld",
+    "SerienStream": "sto",
+    "MegaKino": "megakino",
+    "MangaFire": "mangafire",
+    "HanimeTV": "htv",
+    "HentaiTV": "hentaitv",
+    "HentaiHaven": "hentaihaven",
+    "Kinox": "kinox",
+    "BurningSeries": "burningseries",
+    "FilmPalast": "filmpalast",
+    "Filmo": "filmo",
+    "Moflix": "moflix",
+}
+
 # Sites nobody gets unless they ask: adult content, or a site that cannot be
 # used without work on the user's side. Every other site starts on.
 SITES_OFF_BY_DEFAULT = frozenset(

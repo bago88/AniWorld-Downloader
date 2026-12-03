@@ -79,9 +79,30 @@
     return parts.join(" · ");
   }
 
+  /* The card itself links to the queue. The title link is built through the
+     DOM because the parser would not keep an <a> nested in another, and the
+     innermost link is the one a click follows. It is only rebuilt when it
+     changes, so a poll does not swap it out from under the pointer. */
+  function showTitle(item) {
+    const title = item.title || "";
+    const link = seriesPageLink(item.series_url);
+    const current = titleNode.querySelector("a");
+    if (!link) {
+      if (current || titleNode.textContent !== title) titleNode.textContent = title;
+      return;
+    }
+    if (current && current.getAttribute("href") === link && current.textContent === title) return;
+    const anchor = document.createElement("a");
+    anchor.className = "series-link";
+    anchor.href = link;
+    anchor.title = t("queue.open_series", "Open series");
+    anchor.textContent = title;
+    titleNode.replaceChildren(anchor);
+  }
+
   function show(item, total, ffmpeg) {
     const percent = itemPercent(item, ffmpeg);
-    titleNode.textContent = item.title || "";
+    showTitle(item);
     metaNode.textContent = metaLine(item, total - 1);
     metaNode.hidden = !metaNode.textContent;
     fill.style.width = `${percent}%`;

@@ -233,7 +233,7 @@
       <div class="queue-item" data-item="${item.id}">
         <div class="queue-item-head">
           <div>
-            <div class="queue-item-title">${esc(item.title)}</div>
+            <div class="queue-item-title">${renderTitle(item)}</div>
             <div class="queue-item-meta">${esc(meta)}</div>
           </div>
           <div class="queue-item-actions">
@@ -249,6 +249,12 @@
         ${captchaBtn ? `<div class="action-row">${captchaBtn}</div>` : ""}
         ${renderErrors(item)}
       </div>`;
+  }
+
+  function renderTitle(item) {
+    const link = seriesPageLink(item.series_url);
+    if (!link) return esc(item.title);
+    return `<a class="series-link" href="${esc(link)}" title="${esc(t("queue.open_series", "Open series"))}">${esc(item.title)}</a>`;
   }
 
   /* ===== Painting =====

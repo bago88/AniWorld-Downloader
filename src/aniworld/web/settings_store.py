@@ -208,6 +208,11 @@ def download_widget_enabled():
     return _flag("ANIWORLD_DOWNLOAD_WIDGET")
 
 
+def queue_title_link_enabled():
+    """Queue titles link back to the series on the home page."""
+    return _flag("ANIWORLD_QUEUE_TITLE_LINK")
+
+
 def default_language():
     language = os.environ.get("ANIWORLD_LANGUAGE", "German Dub")
     return language if language in LANG_LABELS.values() else "German Dub"
@@ -482,6 +487,7 @@ def read_settings():
         "show_all_languages": show_all_languages(),
         "smooth_bandwidth": _flag("ANIWORLD_SMOOTH_BANDWIDTH"),
         "download_widget": download_widget_enabled(),
+        "queue_title_link": queue_title_link_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
         "enable_library": library_enabled(),
         "library_storage": library_storage_enabled(),
@@ -526,6 +532,7 @@ _BOOL_SETTINGS = {
     "show_all_languages": "ANIWORLD_SHOW_ALL_LANGUAGES",
     "smooth_bandwidth": "ANIWORLD_SMOOTH_BANDWIDTH",
     "download_widget": "ANIWORLD_DOWNLOAD_WIDGET",
+    "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
     "library_storage": "ANIWORLD_LIBRARY_STORAGE",
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
@@ -695,6 +702,10 @@ def _env_sections():
                 ("ANIWORLD_DOWNLOAD_PATH", str(paths.default_download_path())),
                 ("ANIWORLD_UI_LANGUAGE", ui_language()),
                 ("ANIWORLD_DOWNLOAD_WIDGET", _one_or_zero(download_widget_enabled())),
+                (
+                    "ANIWORLD_QUEUE_TITLE_LINK",
+                    _one_or_zero(queue_title_link_enabled()),
+                ),
             ],
         ),
         (

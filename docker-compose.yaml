@@ -32,6 +32,7 @@ services:
     #   ANIWORLD_LIBRARY_STORAGE: "0"  # disk space card, measures the mounted volumes
     #   ANIWORLD_SHOW_ALL_LANGUAGES: "0"
     #   ANIWORLD_DOWNLOAD_WIDGET: "0"  # Floating download progress card
+    #   ANIWORLD_QUEUE_TITLE_LINK: "0"  # Queue titles open their series
 
     #   # Web UI sites
     #   ANIWORLD_ENABLE_ANIWORLD: "1"

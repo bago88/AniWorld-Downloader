@@ -83,3 +83,123 @@ def test_download_widget_toggle_survives_the_settings_api(client):
 
     client.put("/api/settings", json={"download_widget": False})
     assert 'id="downloadWidget"' not in client.get("/").get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# Queue title links: /?series=<url> opens that series on the home page
+# ---------------------------------------------------------------------------
+ANIWORLD_SERIES = "https://aniworld.to/anime/stream/naruto"
+
+
+class _LogRecorder:
+    def __init__(self):
+        self.lines = []
+
+    def info(self, message, *args):
+        self.lines.append(("INFO", message % args))
+
+    def warning(self, message, *args):
+        self.lines.append(("WARNING", message % args))
+
+
+@pytest.fixture
+def series_link_log(monkeypatch):
+    from aniworld.web.views import pages
+
+    recorder = _LogRecorder()
+    monkeypatch.setattr(pages, "logger", recorder)
+    return recorder.lines
+
+
+def _link_base(html):
+    found = re.search(r"window\.SERIES_LINK_BASE = (.*?);", html)
+    assert found is not None
+    return json.loads(found.group(1))
+
+
+def test_queue_title_links_are_off_by_default(client, series_link_log):
+    assert _link_base(client.get("/queue").get_data(as_text=True)) is None
+    response = client.get(f"/?series={ANIWORLD_SERIES}")
+    config = _site_config(client)
+    assert response.status_code == 200
+    assert config["LINKED_SERIES"] is None
+    assert series_link_log == []
+
+
+@pytest.mark.parametrize("page", ["/queue", "/library", "/settings"])
+def test_queue_title_links_are_exposed_when_enabled(client, monkeypatch, page):
+    monkeypatch.setenv("ANIWORLD_QUEUE_TITLE_LINK", "1")
+    assert _link_base(client.get(page).get_data(as_text=True)) == "/"
+
+
+def test_series_link_opens_the_series(client, monkeypatch, series_link_log):
+    monkeypatch.setenv("ANIWORLD_QUEUE_TITLE_LINK", "1")
+    html = client.get("/", query_string={"series": ANIWORLD_SERIES + "/"}).get_data(
+        as_text=True
+    )
+    config = re.search(
+        r'<script id="site-config" type="application/json">(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    linked = json.loads(config.group(1))["LINKED_SERIES"]
+    assert linked == {"url": ANIWORLD_SERIES, "site": "aniworld"}
+    assert series_link_log == [
+        ("INFO", f"Series opened from queue link: {ANIWORLD_SERIES}")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "site"),
+    [
+        ("https://aniworld.to/anime/stream/naruto", "aniworld"),
+        ("https://s.to/serie/breaking-bad", "sto"),
+        ("https://filmpalast.to/stream/inception", "filmpalast"),
+        ("https://mangafire.to/title/onepiece", "mangafire"),
+        ("https://moflix-stream.xyz/titles/123/some-title", "moflix"),
+    ],
+)
+def test_series_link_target_knows_the_supported_sites(url, site):
+    from aniworld.web.views.pages import series_link_target
+
+    assert series_link_target(url)["site"] == site
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("", "empty URL"),
+        ("https://evil.example/anime/stream/naruto", "unsupported site"),
+        ("javascript:alert(1)", "not an http(s) URL"),
+        ("//aniworld.to/anime/stream/naruto", "not an http(s) URL"),
+        ("https://aniworld.to@evil.example/anime/stream/x", "credentials"),
+        ("https://aniworld.to/anime/stream/naruto\nINFO fake", "control"),
+        ("https://aniworld.to/anime/stream/" + "a" * 3000, "too long"),
+        ("https://hanime.tv/videos/hentai/some-title", "switched off"),
+    ],
+)
+def test_series_link_rejects_what_it_cannot_open(
+    client, monkeypatch, series_link_log, url, reason
+):
+    monkeypatch.setenv("ANIWORLD_QUEUE_TITLE_LINK", "1")
+    response = client.get("/", query_string={"series": url})
+    assert response.status_code == 200
+    assert "evil.example" not in response.get_data(as_text=True)
+    assert _site_config(client)["LINKED_SERIES"] is None
+    assert len(series_link_log) == 1
+    level, line = series_link_log[0]
+    assert level == "WARNING"
+    assert reason in line
+
+
+def test_queue_title_link_toggle_survives_the_settings_api(client):
+    assert (
+        client.put("/api/settings", json={"queue_title_link": True}).status_code == 200
+    )
+    assert client.get("/api/settings").get_json()["queue_title_link"] is True
+    assert _link_base(client.get("/queue").get_data(as_text=True)) == "/"
+    exported = client.get("/api/settings/env").get_data(as_text=True)
+    assert "ANIWORLD_QUEUE_TITLE_LINK=1" in exported
+
+    client.put("/api/settings", json={"queue_title_link": False})
+    assert _link_base(client.get("/queue").get_data(as_text=True)) is None

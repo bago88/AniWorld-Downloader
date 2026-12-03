@@ -23,6 +23,7 @@
   {% endif %}
   <script>
     window.UI_LANGUAGE = {{ ui_language | tojson }};
+    window.SERIES_LINK_BASE = {{ (url_for('pages.index') if queue_title_link_enabled else none) | tojson }};
   </script>
   <script src="{{ url_for('static', filename='i18n.js') }}?v={{ app_version }}"></script>
   {% block head %}{% endblock %}

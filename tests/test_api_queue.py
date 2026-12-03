@@ -255,6 +255,7 @@ def test_the_download_widget_poll_has_running_row_counts_and_progress(
     assert body["counts"]["active"] == 3
     assert set(body["ffmpeg_progress"]) >= {"percent", "bandwidth", "active"}
     assert "ffmpeg_progress_by_item" in body, "the card picks its own item's numbers"
+    assert body["items"][0]["series_url"], "the card's title links back to the series"
 
 
 def test_progress_is_also_listed_per_running_item(client, queue_item):

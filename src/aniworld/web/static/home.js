@@ -986,7 +986,17 @@
     if (!document.hidden) visibleSections().forEach((section) => loadRow(section));
   });
 
+  // A queue title link lands here as /?series=..., already checked by the server
+  function openLinkedSeries() {
+    const linked = window.LINKED_SERIES;
+    if (!linked || !siteButtons.some((btn) => btn.dataset.site === linked.site)) return false;
+    history.replaceState(null, "", location.pathname);
+    switchSite(linked.site);
+    openSeries(linked.url);
+    return true;
+  }
+
   loadDownloadedFolders().then(() => {
-    switchSite(firstSite());
+    if (!openLinkedSeries()) switchSite(firstSite());
   });
 })();
