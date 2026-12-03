@@ -8,12 +8,14 @@
   const compactText = document.getElementById("storageCompactText");
   const compactWarning = document.getElementById("storageCompactWarning");
   const unavailableHint = document.getElementById("storageUnavailable");
+  const waitingHint = document.getElementById("storageWaiting");
   const refreshBtn = document.getElementById("libraryRefresh");
   if (!card) return;
 
   const OPEN_KEY = "libraryStorageOpen";
   const LOCATION_COLOURS = 5;
   const POLL_MS = 5000;
+  const WAITING_POLL_MS = 30000;
   const MAX_POLLS = 24;
   let polls = 0;
   let pollTimer = null;
@@ -213,8 +215,13 @@
     container.innerHTML = lastDisks.map(renderDisk).join("");
     renderUnavailable(data.unavailable || []);
     annotateTree();
+    waitingHint.hidden = !data.sizes_waiting_for_downloads;
 
-    if (stillMeasuring(lastDisks) && polls < MAX_POLLS) {
+    // Downloads can run for hours, so wait for them slowly and without a limit
+    if (data.sizes_waiting_for_downloads) {
+      polls = 0;
+      pollTimer = setTimeout(load, WAITING_POLL_MS);
+    } else if (stillMeasuring(lastDisks) && polls < MAX_POLLS) {
       polls += 1;
       pollTimer = setTimeout(load, POLL_MS);
     }

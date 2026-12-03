@@ -8,21 +8,36 @@ parent, which is the disk the first download will create it on.
 How much of its disk each location takes is found by walking its folder. That
 can take a while on a large library, so one background thread walks the queued
 locations one after another and the API answers with `size_pending` meanwhile.
+
+The walk stats every file, which competes with downloads for the disk and
+pushes the folder cache out on a NAS. So no walk starts while a download is
+running, and one that is underway stops when a download starts; both pick up
+again once the queue is idle, and the last known size is shown meanwhile.
 """
 
 import os
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
 
 from ..logger import get_logger
-from . import paths
+from . import db, paths
 
 logger = get_logger(__name__)
 
 CACHE_SECONDS = 10
 SIZE_CACHE_SECONDS = 30 * 60
+
+# How often a postponed walk looks again whether the downloads are done, and
+# how often a running walk checks whether one has started
+IDLE_CHECK_SECONDS = 30
+BUSY_CHECK_SECONDS = 2
+
+# A short rest every few folders leaves the disk to the downloads in between
+WALK_PAUSE_EVERY = 25
+WALK_PAUSE_SECONDS = 0.02
 
 # A disk counts as running low below either of these
 LOW_SPACE_RATIO = 0.05
@@ -38,6 +53,7 @@ _sizes_lock = threading.Lock()
 _sizes = {}
 _size_queue = []
 _walker = None
+_walker_waiting = False
 
 
 def nearest_existing(path):
@@ -143,7 +159,11 @@ def summary(refresh=False):
         for disk in collected["disks"]
     ]
     _add_sizes(disks)
-    return {**collected, "disks": disks}
+    return {
+        **collected,
+        "disks": disks,
+        "sizes_waiting_for_downloads": sizes_waiting(),
+    }
 
 
 def _expire():
@@ -237,9 +257,62 @@ def _start_walker():
         _walker.start()
 
 
+class WalkStopped(Exception):
+    """A download started while a folder was being walked."""
+
+
+def downloads_running():
+    try:
+        return db.get_running() is not None
+    except Exception:
+        logger.debug("Could not read the queue state", exc_info=True)
+        return False
+
+
+def _busy_check():
+    """A `should_stop` for folder_usage that asks the queue at most every few seconds."""
+    checked = [time.monotonic()]
+
+    def should_stop():
+        now = time.monotonic()
+        if now - checked[0] < BUSY_CHECK_SECONDS:
+            return False
+        checked[0] = now
+        return downloads_running()
+
+    return should_stop
+
+
+def _wait_until_idle():
+    global _walker_waiting
+    with _sizes_lock:
+        _walker_waiting = True
+    try:
+        while downloads_running():
+            time.sleep(IDLE_CHECK_SECONDS)
+    finally:
+        with _sizes_lock:
+            _walker_waiting = False
+
+
+def _lower_priority():
+    """Let the walking thread yield CPU and, by default, disk time to the rest.
+
+    Linux applies nice to the thread whose id is given, not the whole process,
+    and the CFQ and BFQ schedulers derive a thread's I/O priority from it.
+    """
+    if sys.platform != "linux":
+        return
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
+    except (OSError, AttributeError):
+        logger.debug("Could not lower the priority of the size walk", exc_info=True)
+
+
 def _walk_queue():
     """Walk the queued locations one at a time, so no disk is walked twice at once."""
     global _walker
+    _lower_priority()
     while True:
         with _sizes_lock:
             if not _size_queue:
@@ -248,15 +321,46 @@ def _walk_queue():
             key = _size_queue[0]
 
         root, nested = key
+        if downloads_running():
+            logger.info(
+                "Storage size %s: postponed until the running downloads are done",
+                root,
+            )
+            _wait_until_idle()
+
+        started = time.monotonic()
         try:
-            size = folder_size(root, skip=nested)
+            size, files = folder_usage(root, skip=nested, should_stop=_busy_check())
+        except WalkStopped:
+            logger.info(
+                "Storage size %s: stopped for a running download, "
+                "keeping the last size until it is done",
+                root,
+            )
+            _wait_until_idle()
+            continue
         except Exception:
             logger.warning("Could not measure the size of %s", root, exc_info=True)
             size = None
+        else:
+            logger.info(
+                "Storage size %s: %.2f GB in %.1f s (%d files)",
+                root,
+                size / 1024**3,
+                time.monotonic() - started,
+                files,
+            )
 
         with _sizes_lock:
             _sizes[key] = (size, time.monotonic())
-            _size_queue.remove(key)
+            if key in _size_queue:
+                _size_queue.remove(key)
+
+
+def sizes_waiting():
+    """Whether the size walk is held back until the running downloads are done."""
+    with _sizes_lock:
+        return _walker_waiting
 
 
 def wait_for_sizes(timeout=None):
@@ -268,23 +372,36 @@ def wait_for_sizes(timeout=None):
 
 
 def folder_size(root, skip=()):
-    """Bytes in the regular files below `root`, like `du -sx --apparent-size`.
+    """Bytes in the regular files below `root`, like `du -sx --apparent-size`."""
+    return folder_usage(root, skip)[0]
+
+
+def folder_usage(root, skip=(), should_stop=None):
+    """(bytes, files) for the regular files below `root`.
 
     Symlinks are not followed, filesystems mounted inside are left out, a hard
     linked file counts once and the folders in `skip` are not entered. Folders
-    that cannot be read are skipped.
+    that cannot be read are skipped. Every few folders the walk rests briefly
+    and raises WalkStopped once `should_stop` says so.
     """
     root = str(root)
     skip = {os.path.normcase(path) for path in skip}
     try:
         device = os.lstat(root).st_dev
     except OSError:
-        return 0
+        return 0, 0
 
     total = 0
+    files = 0
     seen = set()
     folders = [root]
+    walked = 0
     while folders:
+        walked += 1
+        if walked % WALK_PAUSE_EVERY == 0:
+            if should_stop is not None and should_stop():
+                raise WalkStopped(root)
+            time.sleep(WALK_PAUSE_SECONDS)
         for entry in _entries(folders.pop()):
             try:
                 if entry.is_dir(follow_symlinks=False):
@@ -302,9 +419,10 @@ def folder_size(root, skip=()):
                             continue
                         seen.add(inode)
                     total += info.st_size
+                    files += 1
             except OSError as exc:
                 logger.debug("Skipping %s: %s", entry.path, exc)
-    return total
+    return total, files
 
 
 def _entries(folder):
