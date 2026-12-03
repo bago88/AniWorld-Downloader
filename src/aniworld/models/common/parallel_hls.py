@@ -117,6 +117,7 @@ class DownloadStats:
     bytes: int = 0
     resolves: int = 0
     segment_retries: int = 0
+    join_seconds: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def count_retry(self):

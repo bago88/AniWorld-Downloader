@@ -318,7 +318,8 @@ DONE_LINE = re.compile(
     r"threads=(?P<threads>\d+) segments=(?P<segments>\d+) bytes=(?P<bytes>\d+) "
     r"seconds=(?P<seconds>\d+\.\d) mb_s=(?P<mb_s>\d+\.\d\d) "
     r"resolves=(?P<resolves>\d+) segment_retries=(?P<retries>\d+) "
-    r"fallback=(?P<fallback>none|unsupported|error|paused)$"
+    r"fallback=(?P<fallback>none|unsupported|error|paused)"
+    r"(?: join_s=(?P<join_s>\d+\.\d))?$"
 )
 
 
@@ -374,6 +375,25 @@ def test_parallel_download_is_muxed_and_logged(wiring, cdn):
     assert fields["bytes"] == str(len(output.read_bytes()))
     assert fields["fallback"] == "none"
     assert list(output.parent.glob("*.hls*")) == []
+
+
+def test_the_done_line_times_the_download_without_the_join(wiring, cdn, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(
+        common, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
+    )
+
+    def slow_join(node, label="", local=False):
+        mux_locally(node)
+        clock[0] += 100.0
+
+    monkeypatch.setattr(common, "_run_ffmpeg_with_progress", slow_join)
+    cdn(tokenized(12))
+    wiring.fetch("VOE", Episode([]))
+
+    [line] = wiring.log.done()
+    fields = DONE_LINE.match(line).groupdict()
+    assert (fields["seconds"], fields["join_s"]) == ("0.0", "100.0")
 
 
 def test_failed_parallel_download_retries_once_with_ffmpeg(wiring, cdn):
