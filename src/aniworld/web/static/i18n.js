@@ -359,6 +359,8 @@
       "missing.unchecked": "{unchecked} noch nicht geprüft",
       "missing.waiting": "Bisher nichts gefunden, die Prüfung läuft noch.",
       "missing.none": "Keiner Serie fehlt eine Folge.",
+      "missing.section_anime": "Anime",
+      "missing.section_series": "Serien",
 
       "autosync.title": "Auto-Sync",
       "autosync.sync_now": "Jetzt synchronisieren",

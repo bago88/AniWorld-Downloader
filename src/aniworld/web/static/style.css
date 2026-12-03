@@ -3400,3 +3400,19 @@ body[data-modal="open"] .download-widget {
   border-top: 1px solid var(--border-soft);
   padding: 12px 0;
 }
+
+.missing-section + .missing-section {
+  margin-top: 24px;
+}
+
+.missing-section-title {
+  margin: 0 0 10px;
+  font-size: 1.1rem;
+}
+
+.missing-section-count {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
