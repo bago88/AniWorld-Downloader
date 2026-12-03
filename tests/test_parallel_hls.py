@@ -333,7 +333,7 @@ def wiring(monkeypatch, tmp_path):
         temp_full.write_bytes(b"x" * 1000)
         return "ffmpeg"
 
-    def mux(node, label=""):
+    def mux(node, label="", local=False):
         muxed.append(mux_locally(node))
 
     monkeypatch.setattr(common, "logger", log)
@@ -517,7 +517,7 @@ def test_ffmpeg_fallback_keeps_the_segment_retries_and_gap_check(
     cdn(tokenized(6), broken={"seg2.ts": 99})
     runs = []
 
-    def run(node, label="", verify_complete=False):
+    def run(node, label="", verify_complete=False, local=False):
         args = ffmpeg.get_args(node)
         runs.append((args, verify_complete))
         if args[args.index("-i") + 1].startswith("http"):

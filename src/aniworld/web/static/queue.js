@@ -81,10 +81,15 @@
      ffmpeg and the segment path. It needs two size samples, so it is empty for
      the first moment of a download. ffmpeg also reports a "speed=" multiplier
      against real time, but showing that in the gap swaps the unit under the
-     reader a second later, so the reading stays in MB/s and just starts at 0. */
+     reader a second later, so the reading stays in MB/s and just starts at 0.
+     While the downloaded files are joined on disk there is no line speed, so
+     the phase is shown instead. */
   function speedLabel(item, ffmpeg) {
     if (item.status !== "running") return "";
-    const speed = (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    const speed =
+      ffmpeg.active && ffmpeg.phase === "joining"
+        ? t("queue.joining", "Joining…")
+        : (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
     // "size" is only sent with the download size setting on
     return ffmpeg.active && ffmpeg.size ? `${ffmpeg.size} · ${speed}` : speed;
   }

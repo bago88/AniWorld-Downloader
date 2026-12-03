@@ -160,6 +160,7 @@ class HentaiHavenEpisode(HentaiTVEpisode):
                     },
                 ),
                 label=self._file_name,
+                local=True,
             )
             os.replace(muxed, path)
         finally:
