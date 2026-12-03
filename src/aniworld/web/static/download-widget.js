@@ -20,8 +20,11 @@
   const percentNodes = card.querySelectorAll("[data-widget-percent]");
   const collapseBtn = card.querySelector("[data-widget-collapse]");
   const hideBtn = card.querySelector("[data-widget-hide]");
+  // only there with the download controls setting on
+  const pauseBtn = card.querySelector("[data-widget-pause]");
 
   let running = false;
+  let paused = false;
 
   card.style.setProperty("--progress-step", `${ACTIVE_DELAY + 200}ms`);
 
@@ -113,15 +116,24 @@
     percentNodes.forEach((node) => {
       node.textContent = `${percent}%`;
     });
-    const speed =
-      ffmpeg.active && ffmpeg.phase === "joining"
-        ? t("queue.joining", "Joining…")
-        : (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    const joining = ffmpeg.active && ffmpeg.phase === "joining";
+    let speed = (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    if (joining) speed = t("queue.joining", "Joining…");
+    else if (paused) speed = t("pause.paused", "Paused");
     speedNode.textContent = ffmpeg.active && ffmpeg.size ? `${ffmpeg.size} · ${speed}` : speed;
     card.hidden = false;
   }
 
+  function paintPause(controls) {
+    if (!pauseBtn || !controls) return;
+    paused = Boolean(controls.paused);
+    pauseBtn.dataset.i18nTitle = paused ? "pause.resume" : "pause.pause";
+    pauseBtn.title = t(pauseBtn.dataset.i18nTitle, paused ? "Resume" : "Pause");
+    pauseBtn.querySelector("i").className = `fa-solid ${paused ? "fa-play" : "fa-pause"}`;
+  }
+
   function update(data) {
+    paintPause(data.download_controls);
     const items = data.items || [];
     running = items.length > 0;
     if (!running || isDismissed()) {
@@ -146,6 +158,16 @@
     saveState(state);
     applyCollapsed();
   });
+
+  if (pauseBtn) {
+    pauseBtn.addEventListener("click", async () => {
+      try {
+        paintPause(await apiSend(`/api/downloads/${paused ? "resume" : "pause"}`, "POST", {}));
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+  }
 
   hideBtn.addEventListener("click", () => {
     state = "hidden";

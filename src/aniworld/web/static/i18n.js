@@ -112,6 +112,16 @@
       "queue.status.cancelled": "Abgebrochen",
       "queue.status.stopping": "Stoppt nach dieser Episode",
       "queue.joining": "Wird zusammengefügt …",
+      "pause.pause": "Pausieren",
+      "pause.resume": "Fortsetzen",
+      "pause.paused": "Pausiert",
+      "pause.duration": "Automatisch fortsetzen",
+      "pause.until_resumed": "Bis zum Fortsetzen",
+      "pause.minutes_15": "15 Min.",
+      "pause.minutes_30": "30 Min.",
+      "pause.minutes_60": "60 Min.",
+      "pause.hint": "Downloads sind pausiert, bis du sie fortsetzt.",
+      "pause.hint_auto": "Downloads sind pausiert und laufen in {time} weiter.",
       "queue.status.partly_failed": "Fertig, {failed} von {total} fehlgeschlagen",
       "widget.title": "Download",
       "widget.downloading": "Lädt herunter...",
@@ -227,6 +237,11 @@
       "settings.queue_move_ends": "Einträge in der Warteschlange ganz nach oben oder unten schieben",
       "settings.queue_move_ends_hint":
         "Wartende Einträge bekommen neben den Pfeilen zwei weitere Knöpfe, die sie an die erste oder letzte Stelle setzen.",
+      "settings.download_controls": "Pause-Knopf und maximale Download-Rate",
+      "settings.max_download_rate": "Maximale Download-Rate (MB/s)",
+      "settings.max_download_rate_unlimited": "Unbegrenzt",
+      "settings.download_controls_hint":
+        "Die Warteschlange und die Download-Karte bekommen einen Knopf, der alle Downloads pausiert, zum Beispiel wenn du die Leitung gerade für etwas anderes brauchst. Auf Wunsch geht es nach 15, 30 oder 60 Minuten von selbst weiter. Die Rate begrenzt alle Downloads zusammen und gilt sofort, leer oder 0 heißt unbegrenzt. Eine Pause endet, wenn die App neu startet.",
       "settings.show_download_size": "Download-Größe anzeigen",
       "settings.show_download_size_hint":
         "Zeigt, wie viel eines laufenden Downloads schon geladen ist und die erwartete Gesamtgröße, z. B. „312 MB / ~1.2 GB“. Die meisten Hoster nennen die Größe nicht, deshalb wird sie aus dem bisherigen Fortschritt geschätzt und mit ~ markiert.",

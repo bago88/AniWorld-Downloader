@@ -128,3 +128,22 @@ def test_a_stopped_download_skips_the_remaining_retries(monkeypatch):
 
     assert time.monotonic() - started < 1, "the backoff is cut short"
     assert fake.requested == [segment_url(0)]
+
+
+def test_a_pause_holds_every_segment_until_resumed(session, tmp_path):
+    from aniworld.models.common.download_control import download_pause
+
+    session.release.set()
+    download_pause.pause()
+    result = {}
+    thread = threading.Thread(
+        target=lambda: result.update(path=download(tmp_path)), daemon=True
+    )
+    thread.start()
+    time.sleep(0.3)
+    assert session.requested == []
+
+    download_pause.resume()
+    thread.join(5)
+    assert len(session.requested) == SEGMENTS
+    assert result["path"].read_bytes() == b"segment" * SEGMENTS

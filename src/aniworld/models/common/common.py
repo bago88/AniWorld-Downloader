@@ -19,6 +19,13 @@ import niquests
 
 from ...autodeps import DependencyManager
 from . import download_size
+from .download_control import (
+    ProcessHold,
+    download_pause,
+    limited_request,
+    rate_limiter,
+    read_body,
+)
 from .numbering import EPISODE_URL_PREFIX
 
 try:
@@ -64,6 +71,9 @@ SINGLE_ATTEMPT_PROVIDERS = frozenset({"MoflixClick"})
 HLS_INPUT_OPTIONS = {"seg_max_retry": 3, "rw_timeout": 20_000_000}
 
 RETRY_BACKOFF_SECONDS = 5
+# Must exceed reconnect_delay_max=30
+FFMPEG_STALL_SECONDS = 60
+FFMPEG_LINE_POLL_SECONDS = 1.0
 MIN_MISSING_SECONDS = 5.0
 MAX_MISSING_RATIO = 0.02
 _RE_SEGMENT_SKIPPED = re.compile(
@@ -867,6 +877,11 @@ def _wait_before_retry(seconds):
     return True
 
 
+def _raise_if_force_cancelled():
+    if _force_cancel_requested():
+        raise DownloadCancelled("Download cancelled")
+
+
 def _download_queue_id():
     from ...playwright.captcha import _local
 
@@ -910,16 +925,13 @@ def _run_ffmpeg_with_progress(
     the joining phase instead of ffmpeg's disk-speed progress.
 
     Includes stall detection: if FFmpeg stops making progress (same frame/time
-    values) for STALL_TIMEOUT seconds the process is killed so the caller's
-    retry logic can kick in.
+    values) for FFMPEG_STALL_SECONDS the process is killed so the caller's
+    retry logic can kick in. A download held for a pause or the rate limit is
+    stopped on purpose and does not count as stalled.
 
     With `verify_complete`, a clean exit still fails when ffmpeg skipped
     segments or wrote clearly less than the input's duration.
     """
-
-    STALL_TIMEOUT = (
-        60  # 60 seconds without progress → kill (must exceed reconnect_delay_max=30)
-    )
 
     debug_mode = os.getenv("ANIWORLD_DEBUG_MODE", "0") == "1"
     is_tty = sys.stderr.isatty()
@@ -969,6 +981,7 @@ def _run_ffmpeg_with_progress(
 
     reader_thread = threading.Thread(target=_reader, daemon=True)
     reader_thread.start()
+    hold = None if local else ProcessHold(process)
 
     # --- main loop: consume lines, log them, and watch for stalls ---
     stderr_lines = []  # collect non-progress stderr lines for error reporting
@@ -991,13 +1004,20 @@ def _run_ffmpeg_with_progress(
     try:
         while True:
             try:
-                line_str = line_queue.get(timeout=1.0)
+                line_str = line_queue.get(timeout=FFMPEG_LINE_POLL_SECONDS)
             except queue.Empty:
-                # No new line within 1 s – just check the stall timer
-                if time.monotonic() - last_change > STALL_TIMEOUT:
+                if hold is not None and (hold.update() or hold.suspended):
+                    last_change = time.monotonic()
+                    if hold.suspended and _force_cancel_requested():
+                        logger.info("[FFmpeg] Force cancel requested, stopping.")
+                        cancelled = True
+                        process.kill()
+                        break
+                    continue
+                if time.monotonic() - last_change > FFMPEG_STALL_SECONDS:
                     logger.warning(
                         "[FFmpeg] Stall detected – no progress for "
-                        f"{STALL_TIMEOUT}s. Killing process."
+                        f"{FFMPEG_STALL_SECONDS}s. Killing process."
                     )
                     process.kill()
                     break
@@ -1078,14 +1098,15 @@ def _run_ffmpeg_with_progress(
                     _print_cli_progress(percent, cur_time_str, shown_speed, label)
 
                 # --- stall and force cancel detection ---
-                if cur_frame != last_frame or cur_time != last_time:
+                held = hold is not None and (hold.update(cur_bytes) or hold.suspended)
+                if held or cur_frame != last_frame or cur_time != last_time:
                     last_frame = cur_frame
                     last_time = cur_time
                     last_change = time.monotonic()
-                elif time.monotonic() - last_change > STALL_TIMEOUT:
+                elif time.monotonic() - last_change > FFMPEG_STALL_SECONDS:
                     logger.warning(
                         "[FFmpeg] Stall detected – no progress for "
-                        f"{STALL_TIMEOUT}s. Killing process."
+                        f"{FFMPEG_STALL_SECONDS}s. Killing process."
                     )
                     process.kill()
                     break
@@ -1113,6 +1134,8 @@ def _run_ffmpeg_with_progress(
             sys.stderr.flush()
 
     except KeyboardInterrupt:
+        if hold is not None:
+            hold.release()
         try:
             if process.poll() is None:
                 process.terminate()
@@ -1125,6 +1148,8 @@ def _run_ffmpeg_with_progress(
         reader_thread.join(timeout=5)
         raise
     finally:
+        if hold is not None:
+            hold.release()
         _reset_ffmpeg_progress(active=False)
         if local:
             with _ffmpeg_progress_lock:
@@ -1228,6 +1253,7 @@ def _download_direct_http(episode_path, stream_url, file_name):
         logger.debug(f"[DOWNLOADING] {ep_label} via direct download")
         from ...config import DEFAULT_USER_AGENT
 
+        download_pause.wait_while_paused(_raise_if_force_cancelled)
         resp = niquests.get(
             stream_url,
             headers={"User-Agent": DEFAULT_USER_AGENT},
@@ -1246,8 +1272,9 @@ def _download_direct_http(episode_path, stream_url, file_name):
             for chunk in resp.iter_content(chunk_size=1024 * 1024):
                 f.write(chunk)
                 downloaded += len(chunk)
-                if _force_cancel_requested():
-                    raise DownloadCancelled("Download cancelled")
+                _raise_if_force_cancelled()
+                rate_limiter.consume(len(chunk), _raise_if_force_cancelled)
+                download_pause.wait_while_paused(_raise_if_force_cancelled)
 
                 if total:
                     pct = downloaded / total * 100
@@ -1448,9 +1475,13 @@ def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
         for host in ordered:
             url = urlunparse(parsed._replace(netloc=host))
             try:
-                resp = session.get(url, headers=headers, timeout=timeout)
+                resp = session.get(
+                    url, headers=headers, timeout=timeout, **limited_request()
+                )
                 resp.raise_for_status()
-                return resp.content
+                return read_body(resp, _raise_if_force_cancelled)
+            except DownloadCancelled:
+                raise
             except Exception as exc:
                 last_exc = exc
         if attempt == 0:
@@ -1564,11 +1595,11 @@ def _download_hls_manual(
     try:
         with open(temp_ts, "wb") as out:
             for index, seg_url in enumerate(segments, start=1):
+                download_pause.wait_while_paused(_raise_if_force_cancelled)
                 segment = _fetch_hls_segment(session, seg_url, req_headers, seg_hosts)
                 out.write(segment)
                 written += len(segment)
-                if _force_cancel_requested():
-                    raise DownloadCancelled("Download cancelled")
+                _raise_if_force_cancelled()
                 percent = round(index / total * 100, 1)
                 with _ffmpeg_progress_lock:
                     _ffmpeg_progress.update(

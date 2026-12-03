@@ -10,6 +10,7 @@ from ..settings_store import (
     english_sub_disabled,
     queue_eta_enabled,
 )
+from .api_downloads import controls_state
 
 logger = get_logger(__name__)
 
@@ -194,7 +195,9 @@ def _live_progress():
     )
 
     show = download_size_enabled()
+    controls = controls_state()
     return {
+        **({"download_controls": controls} if controls else {}),
         "ffmpeg_progress": _with_size(get_ffmpeg_progress(), show),
         "ffmpeg_progress_by_item": {
             item: _with_size(progress, show)

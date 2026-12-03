@@ -14,6 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from ..logger import get_logger
 from ..models.common.common import progress_for_queue_item
+from ..models.common.download_control import download_pause
 from ..providers import normalize_url, resolve_provider
 from . import db, eta, library, paths, storage, webhook
 from .media import mangafire_format
@@ -25,6 +26,7 @@ _start_lock = threading.Lock()
 
 # How long to wait before looking at the queue again when it is empty.
 IDLE_SECONDS = 3
+PAUSE_POLL_SECONDS = 1
 
 # Hosters throttle each stream, not the connection, so a few episodes at once
 # multiply the throughput until the line itself is full.
@@ -83,6 +85,9 @@ def _run():
         item = None
         status = None
         try:
+            if download_pause.is_paused():
+                time.sleep(IDLE_SECONDS)
+                continue
             item = _claim_next()
             if not item:
                 finished = _after_item(None, finished)
@@ -374,6 +379,15 @@ class _ItemErrors:
             db.update_queue_errors(self.queue_id, current)
 
 
+def _cancelled_while_paused(queue_id):
+    """Hold the next episode back while downloads are paused."""
+    while download_pause.is_paused():
+        if db.cancel_flags(queue_id)[0]:
+            return True
+        time.sleep(PAUSE_POLL_SECONDS)
+    return False
+
+
 def _process(item):
     """Download every episode of a queue item. Returns its final status."""
     queue_id = item["id"]
@@ -387,6 +401,9 @@ def _process(item):
     _eta_item_started(item)
 
     for index, entry in enumerate(entries):
+        if _cancelled_while_paused(queue_id):
+            _, forced = db.cancel_flags(queue_id)
+            return _finish_cancelled(item, index, forced, errors)
         errors.record(
             *_download_entry(queue_id, index, entry, item, selected_path, shared)
         )
@@ -470,7 +487,10 @@ class _EpisodeScheduler:
             self._fill_slots()
             self._finish_done_jobs()
             if not self.downloads:
-                return
+                if not (self.jobs and download_pause.is_paused()):
+                    return
+                time.sleep(PAUSE_POLL_SECONDS)
+                continue
             finished, _ = wait(
                 self.downloads, timeout=IDLE_SECONDS, return_when=FIRST_COMPLETED
             )
@@ -489,6 +509,10 @@ class _EpisodeScheduler:
         self.jobs = []
 
     def _fill_slots(self):
+        if download_pause.is_paused():
+            for job in self.jobs:
+                job.refresh_cancel()
+            return
         while True:
             # Read every round, so switching parallel downloads off claims
             # nothing new even while this loop is filling slots

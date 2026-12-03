@@ -131,6 +131,7 @@ def queue():
     return render_template(
         "queue.html",
         move_ends=settings_store.queue_move_ends_enabled(),
+        download_controls=settings_store.download_controls_enabled(),
         queue_eta=settings_store.queue_eta_enabled(),
     )
 

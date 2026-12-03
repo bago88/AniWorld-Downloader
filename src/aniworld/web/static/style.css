@@ -317,6 +317,14 @@ h3 {
   margin-bottom: 0;
 }
 
+.page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .page-hint,
 .hint {
   color: var(--text-muted);
