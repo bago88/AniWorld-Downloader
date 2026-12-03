@@ -1769,7 +1769,7 @@ def _download(self, series_folder):
     if hasattr(self, "season_episode_number"):
         episode_metadata["metadata"] = f"comment={EPISODE_URL_PREFIX}{self.url}"
 
-    held = False
+    held = None
     for provider_index, provider_name in enumerate(provider_order):
         if held:
             break
@@ -2071,11 +2071,13 @@ def _download(self, series_folder):
                 from ...extractors.common import ProviderBlocked, ProviderUnavailable
 
                 if isinstance(e, ProviderBlocked) and _hold_on_provider_block():
+                    # Log checks count "other providers skipped" as a captcha stop.
                     logger.warning(
-                        f"{provider_name} blocks this connection, not falling back "
-                        f"for {getattr(self, 'url', 'episode')}"
+                        f"Captcha stop: {provider_name} blocked for "
+                        f"{getattr(self, 'url', 'episode')} ({e}), no fallback, "
+                        "other providers skipped"
                     )
-                    held = True
+                    held = provider_name
                     break
 
                 # Retrying cannot bring back a deleted or blocked video.
@@ -2099,6 +2101,11 @@ def _download(self, series_folder):
                 break
 
     _remove_episode_dirs(self)
+    if held:
+        raise RuntimeError(
+            f"Download blocked by captcha/player verification, not falling back. "
+            f"{held}: {provider_errors[held]}"
+        ) from provider_errors[held]
     if provider_errors:
         raise RuntimeError(
             _build_provider_failure_message("Download", provider_errors)

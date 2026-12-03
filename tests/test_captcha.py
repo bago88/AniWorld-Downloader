@@ -98,6 +98,17 @@ def test_manual_player_rejects_the_default_track_and_stale_frame(browser):
     handle.close.assert_called_once_with()
 
 
+def test_unfinished_player_verification_counts_as_blocked(browser, monkeypatch):
+    from aniworld.extractors.common import ProviderBlocked
+
+    handle, page = browser
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_TIMEOUT", "1")
+    page.evaluate.return_value = None
+    with pytest.raises(ProviderBlocked, match="Player verification did not finish"):
+        captcha.wait_for_player(SOURCE, "VOE", "German Dub", "1")
+    handle.close.assert_called_once_with()
+
+
 def test_force_cancel_closes_the_manual_player(browser, monkeypatch):
     from aniworld.models.common import common
 

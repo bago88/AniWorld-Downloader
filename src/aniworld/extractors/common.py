@@ -19,6 +19,10 @@ class ProviderBlocked(ProviderUnavailable):
     """The hoster has the video but blocks this connection for now."""
 
 
+class PlayerVerificationUnfinished(ProviderBlocked, TimeoutError):
+    """The site's player verification ran out before anyone solved it."""
+
+
 def walk_objects(value):
     """Yield dictionaries from nested JSON objects and arrays."""
     if isinstance(value, dict):
