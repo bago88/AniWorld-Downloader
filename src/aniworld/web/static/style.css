@@ -1335,6 +1335,18 @@ body[data-site="htv"] {
   font-style: italic;
 }
 
+.episode-upcoming {
+  opacity: 0.55;
+}
+
+.ep-upcoming {
+  margin-left: 8px;
+  color: var(--text-placeholder);
+  font-size: 0.85em;
+  font-style: italic;
+  white-space: nowrap;
+}
+
 .ep-done {
   color: var(--success);
   font-weight: 700;

@@ -494,6 +494,7 @@ def _season_episodes(provider, url, series_url):
                 "title_en": getattr(episode, "title_en", ""),
                 "downloaded": episode.url in downloaded_urls,
                 "available_languages": languages,
+                "released": not media.unreleased(season, episode),
                 "page_count": 0,
             }
         )

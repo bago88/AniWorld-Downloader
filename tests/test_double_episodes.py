@@ -187,3 +187,26 @@ def test_only_a_matching_double_file_covers_an_episode(tmp_path):
     assert (
         covering_multi_episode_file(tmp_path / "missing" / "Gotham S03E022.mkv") is None
     )
+
+
+@pytest.mark.usefixtures("untagged")
+def test_the_episode_list_marks_episodes_not_out_yet(
+    client, monkeypatch, model, downloads
+):
+    series, season = _episodes(model, downloads)
+    for episode, languages in zip(season.episodes, (["German Sub"], [], [])):
+        season.episode_languages[episode.url] = languages
+        season.episode_languages[episode.season_episode_number] = languages
+    provider = SimpleNamespace(
+        name="AniWorld" if model[0] is AniworldEpisode else "SerienStream",
+        series_cls=lambda url: series,
+        season_cls=lambda url, series: season,
+    )
+    monkeypatch.setattr(api_media, "resolve_provider", lambda url: provider)
+
+    response = client.get("/api/episodes", query_string={"url": season.url})
+    released = {
+        row["episode_number"]: row["released"]
+        for row in response.get_json()["episodes"]
+    }
+    assert released == {20: True, 21: False, 22: False}

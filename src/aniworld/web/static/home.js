@@ -771,6 +771,10 @@
           ? `<span class="ep-title">${esc(name)}</span>`
           : `<span class="ep-title ep-title-missing">${t("index.not_available", "[Not available]")}</span>`;
         const done = episode.downloaded ? '<span class="ep-done">&#10003;</span>' : "";
+        const upcoming = episode.released === false;
+        const upcomingNote = upcoming
+          ? `<span class="ep-upcoming">${t("index.not_released", "not out yet")}</span>`
+          : "";
         const value = manga
           ? `${episode.chapter_url || episode.url}##${episode.page_number}`
           : episode.url;
@@ -779,18 +783,20 @@
           : "";
 
         return `
-          <div class="episode-item">
-            <input type="checkbox" value="${esc(value)}" data-season="${index}"${extra} />
+          <div class="episode-item${upcoming ? " episode-upcoming" : ""}">
+            <input type="checkbox" value="${esc(value)}" data-season="${index}"${extra}${upcoming ? " disabled" : ""} />
             <span class="ep-num">${manga ? "P" : "E"}${episode.episode_number}</span>
             ${done}
-            <div class="ep-main">${title}${renderBadges(episode.available_languages)}</div>
+            <div class="ep-main">${title}${upcomingNote}${renderBadges(episode.available_languages)}</div>
           </div>`;
       })
       .join("");
 
     // Refresh the header now that the real episode count is known
     const label = section.querySelector(".season-label");
-    const allDone = episodes.every((episode) => episode.downloaded);
+    const allDone = episodes.every(
+      (episode) => episode.downloaded || episode.released === false
+    );
     label.innerHTML =
       `<span class="arrow">&#9654;</span> ${esc(seasonLabel(seasons[index], episodes.length))}` +
       (allDone ? ' <span class="ep-done">&#10003;</span>' : "");
@@ -817,7 +823,7 @@
       const index = Number(seasonAll);
       if (!episodeCache[index]) await loadEpisodes(index);
       el(`seasonBody-${index}`)
-        .querySelectorAll("input[type=checkbox]")
+        .querySelectorAll("input[type=checkbox]:not(:disabled)")
         .forEach((box) => {
           box.checked = event.target.checked;
         });
@@ -826,13 +832,13 @@
   });
 
   function syncSelectAll() {
-    const boxes = accordion.querySelectorAll(".episode-item input[type=checkbox]");
+    const boxes = accordion.querySelectorAll(".episode-item input[type=checkbox]:not(:disabled)");
     selectAll.checked = boxes.length > 0 && Array.from(boxes).every((box) => box.checked);
   }
 
   selectAll.addEventListener("change", async () => {
     if (selectAll.checked) await loadAllSeasons();
-    accordion.querySelectorAll("input[type=checkbox]").forEach((box) => {
+    accordion.querySelectorAll("input[type=checkbox]:not(:disabled)").forEach((box) => {
       box.checked = selectAll.checked;
     });
   });
@@ -854,8 +860,8 @@
   /* ===== Download ===== */
   function selector(all) {
     return all
-      ? ".episode-item input[type=checkbox]"
-      : ".episode-item input[type=checkbox]:checked";
+      ? ".episode-item input[type=checkbox]:not(:disabled)"
+      : ".episode-item input[type=checkbox]:checked:not(:disabled)";
   }
 
   function collectEpisodes(all) {
@@ -884,7 +890,7 @@
     const missing = Object.keys(episodeCache)
       .sort((a, b) => a - b)
       .flatMap((index) => episodeCache[index])
-      .filter((episode) => !episode.downloaded);
+      .filter((episode) => !episode.downloaded && episode.released !== false);
     const outIn = (episode) =>
       !Array.isArray(episode.available_languages) ||
       episode.available_languages.includes(language);

@@ -63,6 +63,7 @@
       "index.load_failed": "Titel konnte nicht geladen werden",
       "index.episodes_failed": "Episoden konnten nicht geladen werden.",
       "index.not_available": "[Nicht verfügbar]",
+      "index.not_released": "noch nicht erschienen",
       "index.season": "Staffel",
       "index.movies": "Filme",
       "index.chapter": "Kapitel",

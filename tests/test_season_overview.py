@@ -81,6 +81,46 @@ def test_an_empty_season_is_never_complete(on_disk):
     assert media.complete_seasons(object(), [_season(1, [])]) == set()
 
 
+def test_episodes_not_out_yet_do_not_leave_the_season_incomplete(on_disk):
+    """Demon's Crest: episodes 3 and 4 are listed ahead without any language."""
+    season = _season(
+        1,
+        [_episode(1), _episode(2), _episode(3), _episode(4)],
+        languages={1: ["German Sub"], 2: ["German Sub"], 3: [], 4: []},
+    )
+    on_disk((1, 1), (1, 2))
+    assert media.complete_seasons(object(), [season]) == {season.url}
+
+
+def test_a_released_episode_without_a_file_still_counts_as_missing(on_disk):
+    season = _season(
+        1,
+        [_episode(1), _episode(2), _episode(3)],
+        languages={1: ["German Sub"], 2: ["German Sub"], 3: []},
+    )
+    on_disk((1, 1))
+    assert media.complete_seasons(object(), [season]) == set()
+
+
+def test_a_season_with_nothing_out_yet_has_nothing_to_download(on_disk):
+    season = _season(2, [_episode(1), _episode(2)], languages={1: [], 2: []})
+    on_disk()
+    assert media.complete_seasons(object(), [season]) == {season.url}
+
+
+def test_episodes_without_row_flags_count_as_out(on_disk):
+    season = _season(1, [_episode(1), _episode(2)])
+    on_disk((1, 1))
+    assert not media.unreleased(season, season.episodes[1])
+    assert media.complete_seasons(object(), [season]) == set()
+
+
+def test_flags_are_also_found_by_episode_url():
+    episode = SimpleNamespace(url=f"{SERIES}/staffel-1/episode-6", episode_number=6)
+    season = _season(1, [episode], languages={episode.url: []})
+    assert media.unreleased(season, episode)
+
+
 @pytest.fixture(params=["aniworld", "sto"])
 def episode_cls(request, monkeypatch):
     if request.param == "aniworld":
