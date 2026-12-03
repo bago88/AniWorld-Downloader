@@ -1518,6 +1518,19 @@ body[data-site="htv"] {
   color: var(--text-bright);
 }
 
+/* Queue titles that open their series keep looking like the title */
+.series-link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.series-link:hover,
+.series-link:focus-visible {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .queue-item-meta {
   font-size: 0.75rem;
   color: var(--text-muted);

@@ -6,6 +6,12 @@ function esc(value) {
   return node.innerHTML;
 }
 
+// Where a queued title opens again, "" while queue title links are off
+function seriesPageLink(seriesUrl) {
+  if (!window.SERIES_LINK_BASE || !seriesUrl) return "";
+  return `${window.SERIES_LINK_BASE}?series=${encodeURIComponent(seriesUrl)}`;
+}
+
 // Search results arrive HTML-escaped from the sites, decode before re-escaping
 function decodeEntities(value) {
   const node = document.createElement("textarea");

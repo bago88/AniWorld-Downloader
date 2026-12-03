@@ -86,6 +86,7 @@
       "queue.title": "Download-Warteschlange",
       "queue.empty": "Die Warteschlange ist leer.",
       "queue.no_matches": "Zu diesem Filter passt nichts.",
+      "queue.open_series": "Serie öffnen",
       "queue.clear_finished": "Erledigte entfernen",
       "queue.search": "Titel suchen",
       "queue.filter.all": "Alle",
@@ -205,6 +206,9 @@
       "settings.download_widget": "Download-Fortschritt auf jeder Seite zeigen",
       "settings.download_widget_hint":
         "Eine kleine Karte in der Ecke zeigt den laufenden Download, während du weitersuchst. Ein Klick öffnet die Warteschlange.",
+      "settings.queue_title_link": "Titel in der Warteschlange mit ihrer Serie verlinken",
+      "settings.queue_title_link_hint":
+        "Ein Klick auf einen Titel in der Warteschlange oder in der Download-Karte öffnet die Serie wieder auf der Startseite.",
       "settings.enable_htv_hint": "Erwachsenen-Animation. Standardmäßig aus.",
       "settings.enable_hentaitv_hint":
         "Erwachsenen-Animation mit englischen Untertiteln. Standardmäßig aus.",

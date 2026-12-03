@@ -2,6 +2,7 @@
 
 import platform
 from pathlib import Path
+from urllib.parse import urlparse
 
 from flask import (
     Blueprint,
@@ -9,14 +10,20 @@ from flask import (
     abort,
     current_app,
     render_template,
+    request,
     send_from_directory,
 )
 
 from ...config import ANIWORLD_CONFIG_DIR, LANG_LABELS
+from ...logger import get_logger
+from ...providers import normalize_url, resolve_provider
 from .. import paths, settings_store, sitesearch, theming
-from ..media import WORKING_PROVIDERS
+from ..media import PROVIDER_SITES, WORKING_PROVIDERS
 
 bp = Blueprint("pages", __name__)
+logger = get_logger(__name__)
+
+MAX_SERIES_LINK_LENGTH = 2048
 
 # Language options per site. AniWorld is the only one with subs.
 STO_LANGUAGES = {"1": "German Dub", "2": "English Dub"}
@@ -69,7 +76,54 @@ def index():
         english_sub_disabled=settings_store.english_sub_disabled(),
         sites=settings_store.enabled_sites(),
         genre_sites=sitesearch.GENRE_SITES,
+        linked_series=_linked_series(),
     )
+
+
+def _linked_series():
+    """The series a queue title link asks to open, as {"url", "site"}, or None."""
+    raw = request.args.get("series")
+    if raw is None or not settings_store.queue_title_link_enabled():
+        return None
+    try:
+        linked = series_link_target(raw)
+    except ValueError as exc:
+        logger.warning("Series link rejected (%s): %r", exc, raw[:200])
+        return None
+    logger.info("Series opened from queue link: %s", linked["url"])
+    return linked
+
+
+def series_link_target(raw):
+    """Check a ?series= value and return the URL with the home page tab it opens in.
+
+    Only URLs of a supported site that is switched on get through, so the
+    parameter cannot be used to point the page anywhere else.
+    """
+    url = raw.strip()
+    if not url:
+        raise ValueError("empty URL")
+    if len(url) > MAX_SERIES_LINK_LENGTH:
+        raise ValueError("URL too long")
+    if any(char.isspace() or ord(char) < 32 for char in url):
+        raise ValueError("URL contains whitespace or control characters")
+
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError("not an http(s) URL")
+    if "@" in parsed.netloc:
+        raise ValueError("URL carries credentials")
+
+    url = normalize_url(url)
+    try:
+        site = PROVIDER_SITES.get(resolve_provider(url).name)
+    except ValueError:
+        site = None
+    if site is None:
+        raise ValueError("unsupported site")
+    if not settings_store.enabled_sites().get(site):
+        raise ValueError(f"site {site} is switched off")
+    return {"url": url, "site": site}
 
 
 @bp.route("/queue")
