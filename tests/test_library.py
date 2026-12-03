@@ -2,7 +2,9 @@
 
 import os
 import shutil
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -657,7 +659,12 @@ def test_the_cache_expires_into_a_full_scan(episode_file, monkeypatch, caplog):
     episode_file("Naruto", 1, 1)
     library.list_titles_with_meta()
     later = library.time.monotonic() + library.FULL_SCAN_SECONDS
-    monkeypatch.setattr(library.time, "monotonic", lambda: later)
+    # Only the library's clock: other threads must keep the real one
+    clock = SimpleNamespace(
+        **{name: getattr(time, name) for name in dir(time) if not name.startswith("_")}
+    )
+    clock.monotonic = lambda: later
+    monkeypatch.setattr(library, "time", clock)
 
     with caplog.at_level("INFO", logger=library.logger.name):
         library.list_titles_with_meta()
