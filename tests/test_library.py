@@ -1,6 +1,7 @@
 """Library browsing and deleting, including the traversal guards."""
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -538,16 +539,150 @@ def test_an_unreadable_title_folder_is_not_an_error(downloads):
     assert library.classify_title(downloads / "missing") == (False, False)
 
 
-def test_the_library_scan_logs_its_duration(episode_file, caplog):
+def _scan_messages(caplog):
+    return [r.getMessage() for r in caplog.records if "Library scan" in r.message]
+
+
+def test_the_library_scan_logs_what_it_did_and_why(episode_file, caplog):
     episode_file("Naruto", 1, 1)
     episode_file("Bleach", 1, 1)
     with caplog.at_level("INFO", logger=library.logger.name):
         library.list_titles_with_meta()
-    message = next(
-        r.getMessage() for r in caplog.records if "Library scan" in r.message
-    )
-    assert message.startswith("Library scan: 2 titles in ")
-    assert message.endswith(" s")
+    [message] = _scan_messages(caplog)
+    assert message.startswith("Library scan Default: 2 series, 2 files in ")
+    assert message.endswith(" s (reason: cache miss)")
+
+
+def test_the_scan_log_names_a_custom_path(tmp_path, caplog):
+    root = tmp_path / "jelly"
+    (root / "Naruto").mkdir(parents=True)
+    path_id = db.add_custom_path("Anime Jellyfin", str(root))
+    with caplog.at_level("INFO", logger=library.logger.name):
+        library.list_titles_with_meta(path_id)
+    assert _scan_messages(caplog)[0].startswith("Library scan Anime Jellyfin: 1 series")
+
+
+@pytest.fixture
+def listings(monkeypatch):
+    """Paths of every directory listing the library makes."""
+    listed = []
+    real_scandir = os.scandir
+
+    def counting_scandir(path):
+        listed.append(str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(library.os, "scandir", counting_scandir)
+    return listed
+
+
+def _touch_later(path):
+    """Move a folder's mtime on, filesystems with coarse timestamps included."""
+    info = os.stat(path)
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 10**9))
+
+
+def test_a_repeated_listing_does_not_scan_again(episode_file, listings, caplog):
+    episode_file("Naruto", 1, 1)
+    first = library.list_titles_with_meta()
+    listings.clear()
+    with caplog.at_level("INFO", logger=library.logger.name):
+        assert library.list_titles_with_meta() == first
+    assert listings == []
+    assert _scan_messages(caplog) == []
+
+
+def test_a_new_title_folder_is_classified_on_its_own(
+    episode_file, downloads, listings, caplog
+):
+    episode_file("Naruto", 1, 1)
+    library.list_titles_with_meta()
+    (downloads / "Your Name").mkdir()
+    (downloads / "Your Name" / "Your Name.mkv").write_bytes(b"x")
+    _touch_later(downloads)
+    listings.clear()
+
+    with caplog.at_level("INFO", logger=library.logger.name):
+        titles = library.list_titles_with_meta()
+
+    assert {"folder": "Your Name", "categories": ["movies"]} in titles
+    assert str(downloads / "Naruto") not in listings
+    [message] = _scan_messages(caplog)
+    assert message.endswith("(reason: invalidated by a changed folder list, 1 re-read)")
+
+
+def test_a_removed_title_folder_disappears(episode_file, downloads):
+    episode_file("Naruto", 1, 1)
+    episode_file("Bleach", 1, 1)
+    library.list_titles_with_meta()
+    shutil.rmtree(downloads / "Bleach")
+    _touch_later(downloads)
+
+    assert [t["folder"] for t in library.list_titles_with_meta()] == ["Naruto"]
+
+
+def test_a_finished_download_reclassifies_only_changed_titles(
+    episode_file, downloads, listings, caplog
+):
+    episode_file("Naruto", 1, 1)
+    episode_file("Bleach", 1, 1)
+    library.list_titles_with_meta()
+    (downloads / "Naruto" / "Naruto The Movie.mkv").write_bytes(b"x")
+    _touch_later(downloads / "Naruto")
+    base_mtime = os.stat(downloads).st_mtime_ns
+    library.mark_changed(downloads, "a download")
+    listings.clear()
+
+    with caplog.at_level("INFO", logger=library.logger.name):
+        titles = library.list_titles_with_meta()
+
+    assert os.stat(downloads).st_mtime_ns == base_mtime
+    assert {"folder": "Naruto", "categories": ["series", "movies"]} in titles
+    assert str(downloads / "Bleach") not in listings
+    [message] = _scan_messages(caplog)
+    assert message.endswith("(reason: invalidated by a download, 1 re-read)")
+
+
+def test_marking_a_parent_folder_reaches_its_language_folders(downloads):
+    (downloads / "german-dub" / "Naruto").mkdir(parents=True)
+    library.list_titles_with_meta(lang_folder="german-dub")
+    library.mark_changed(downloads / "Other", "a download")
+    assert library._scan_for(downloads / "german-dub").changed_by is None
+
+    library.mark_changed(downloads, "a download")
+    assert library._scan_for(downloads / "german-dub").changed_by == "a download"
+
+
+def test_the_cache_expires_into_a_full_scan(episode_file, monkeypatch, caplog):
+    episode_file("Naruto", 1, 1)
+    library.list_titles_with_meta()
+    later = library.time.monotonic() + library.FULL_SCAN_SECONDS
+    monkeypatch.setattr(library.time, "monotonic", lambda: later)
+
+    with caplog.at_level("INFO", logger=library.logger.name):
+        library.list_titles_with_meta()
+    assert _scan_messages(caplog)[0].endswith("(reason: expired)")
+
+
+def test_a_delete_reclassifies_that_title(downloads):
+    (downloads / "Naruto").mkdir()
+    (downloads / "Naruto" / "Naruto S01E001.mkv").write_bytes(b"x")
+    (downloads / "Naruto" / "Naruto The Movie.mkv").write_bytes(b"x")
+    assert library.list_titles_with_meta()[0]["categories"] == ["series", "movies"]
+
+    library.delete("Naruto", season="movie")
+
+    assert library.list_titles_with_meta()[0]["categories"] == ["series"]
+
+
+def test_titles_are_cached_per_location(downloads, tmp_path):
+    (downloads / "Naruto").mkdir()
+    other = tmp_path / "other"
+    (other / "Bleach").mkdir(parents=True)
+    path_id = db.add_custom_path("Other", str(other))
+
+    assert [t["folder"] for t in library.list_titles_with_meta()] == ["Naruto"]
+    assert [t["folder"] for t in library.list_titles_with_meta(path_id)] == ["Bleach"]
 
 
 # ---------------------------------------------------------------------------

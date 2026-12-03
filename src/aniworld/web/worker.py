@@ -15,7 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from ..logger import get_logger
 from ..models.common.common import progress_for_queue_item
 from ..providers import normalize_url, resolve_provider
-from . import db, paths, storage, webhook
+from . import db, library, paths, storage, webhook
 from .media import mangafire_format
 
 logger = get_logger(__name__)
@@ -558,8 +558,17 @@ def _run_in_parallel():
     return scheduler.completed
 
 
+def _mark_library_changed(item):
+    """Let the library look again at the location the item downloaded into."""
+    try:
+        library.mark_changed(paths.base_for(item.get("custom_path_id")), "a download")
+    except Exception:
+        logger.exception("Could not mark the library as changed")
+
+
 def _finish_cancelled(item, done, forced, errors):
     queue_id = item["id"]
+    _mark_library_changed(item)
     logger.info(
         "Download %s for queue item %s",
         "force cancelled" if forced else "cancelled",
@@ -578,6 +587,7 @@ def _finish_cancelled(item, done, forced, errors):
 
 def _finish(item, errors):
     queue_id = item["id"]
+    _mark_library_changed(item)
     total = len(json.loads(item["episodes"]))
     db.update_queue_progress(queue_id, total, "")
     errors.drop_stale()

@@ -119,6 +119,14 @@ def fresh_autosync_anchor(monkeypatch):
     monkeypatch.setattr(autosync, "_anchored_at", None)
 
 
+@pytest.fixture(autouse=True)
+def fresh_library_scans():
+    """Cached library scans are keyed by folder and would outlive a test."""
+    from aniworld.web import library
+
+    library.clear_scan_cache()
+
+
 @pytest.fixture
 def downloads(clean_env):
     """The default download root for this test."""
