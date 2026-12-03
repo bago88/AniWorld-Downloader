@@ -328,15 +328,36 @@ def downloaded_episodes(series):
     return set().union(*_downloaded_episode_copies(series))
 
 
+def unreleased(season, episode):
+    """The season page lists the episode without any language: it is not out yet.
+
+    Only pages with per-episode flags can tell; without flags an episode counts
+    as out.
+    """
+    flags = getattr(season, "episode_languages", None) or {}
+    languages = flags.get(getattr(episode, "url", None))
+    if languages is None:
+        number = getattr(episode, "season_episode_number", None)
+        if number is None:
+            number = getattr(episode, "episode_number", None)
+        languages = flags.get(number)
+    return languages is not None and not languages
+
+
 def complete_seasons(series, seasons):
     """URLs of the seasons with a file for every episode, judged by file names.
 
     No file is opened, so a season header can show it before its episodes load.
     An episode counts under its season index or its English-title number.
+    Episodes that are not out yet are not needed.
     """
     have = downloaded_episodes(series)
     complete = set()
     for season in seasons:
+        released = [e for e in season.episodes if not unreleased(season, e)]
+        if season.episodes and not released:
+            complete.add(season.url)
+            continue
         wanted = [
             {
                 (season.season_number, number)
@@ -345,7 +366,7 @@ def complete_seasons(series, seasons):
                     episode.listed_episode_number,
                 )
             }
-            for episode in season.episodes
+            for episode in released
         ]
         found = [keys & have for keys in wanted]
         # One file must not count for two episodes whose numbers overlap
