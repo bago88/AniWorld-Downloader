@@ -749,17 +749,19 @@ def _player_selection(page):
 
 def wait_for_player(url, provider, language, language_id):
     """Wait for the requested host and track to open in the site's player."""
+    from ..extractors.common import PlayerVerificationUnfinished
     from ..models.common.common import DownloadCancelled, _force_cancel_requested
 
     logger.info(
         "Choose %s (%s) and complete verification in the browser", provider, language
     )
+    timeout = _captcha_timeout(120)
     with (
         _solving(url) as session,
         _browser(url, offscreen=session is not None) as (context, page),
     ):
         page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        deadline = time.monotonic() + _captcha_timeout(120)
+        deadline = time.monotonic() + timeout
         expected = (provider.lower(), language_id)
         selected = previous_url = stale_url = None
         while time.monotonic() < deadline:
@@ -783,7 +785,10 @@ def wait_for_player(url, provider, language, language_id):
                 return result
             previous_url = result
             page.wait_for_timeout(500)
-    raise TimeoutError(f"Player verification did not finish for {url}")
+    # Another attempt meets the same verification and waits just as long.
+    raise PlayerVerificationUnfinished(
+        f"Player verification did not finish within {timeout}s for {url}"
+    )
 
 
 def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=None):

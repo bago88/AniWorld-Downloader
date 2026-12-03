@@ -1,5 +1,7 @@
 """Regressions for provider failures and preview URL construction."""
 
+import contextlib
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -194,7 +196,7 @@ def test_unavailable_provider_falls_back_without_retrying(tmp_path, monkeypatch)
     assert attempts == ["VOE", "Vidoza", "Vidoza", "Vidoza"]
 
 
-def _blocked_voe_episode(tmp_path, monkeypatch, attempts):
+def _blocked_voe_episode(tmp_path, monkeypatch, attempts, block=None):
     episode = AniworldEpisode(
         "https://aniworld.to/anime/stream/example/staffel-1/episode-1",
         series=SimpleNamespace(
@@ -221,6 +223,8 @@ def _blocked_voe_episode(tmp_path, monkeypatch, attempts):
 
     def stream(self):
         attempts.append(self.selected_provider)
+        if block:
+            block(self)
         if self.selected_provider == "VOE":
             raise voe._VOEBlocked("VOE still blocked after challenge (HTTP 403)")
         raise ValueError("Doodstream is down")
@@ -244,6 +248,55 @@ def test_blocked_voe_does_not_fall_back_when_asked_to_hold(tmp_path, monkeypatch
     with pytest.raises(RuntimeError, match="VOE still blocked"):
         episode.download()
     assert attempts == ["VOE"]
+
+
+def _unfinished_player_verification(monkeypatch):
+    """Let the real player wait run out, as S.to's /r gate did on the NAS."""
+    page = Mock()
+    page.evaluate.return_value = None
+    monkeypatch.setattr(captcha, "_solving", lambda url: contextlib.nullcontext())
+    monkeypatch.setattr(
+        captcha,
+        "_browser",
+        lambda url, offscreen: contextlib.nullcontext((Mock(), page)),
+    )
+    monkeypatch.setattr(captcha, "_captcha_timeout", lambda default: 0)
+
+    def block(episode):
+        captcha.wait_for_player(
+            episode.url, episode.selected_provider, "German Dub", "1"
+        )
+
+    return block
+
+
+def test_unfinished_player_verification_stops_when_asked_to_hold(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setenv("ANIWORLD_NO_FALLBACK_ON_BLOCK", "1")
+    attempts = []
+    block = _unfinished_player_verification(monkeypatch)
+    episode = _blocked_voe_episode(tmp_path, monkeypatch, attempts, block)
+    with pytest.raises(RuntimeError, match="not falling back") as raised:
+        episode.download()
+    assert attempts == ["VOE"]
+    assert "Player verification did not finish" in str(raised.value)
+    assert (
+        f"Captcha stop: VOE blocked for {episode.url} (Player verification"
+        in caplog.text
+    )
+    assert re.search(
+        r"other providers skipped|verification was not solved", caplog.text
+    )
+
+
+def test_unfinished_player_verification_tries_each_provider_once(tmp_path, monkeypatch):
+    attempts = []
+    block = _unfinished_player_verification(monkeypatch)
+    episode = _blocked_voe_episode(tmp_path, monkeypatch, attempts, block)
+    with pytest.raises(RuntimeError, match="failed for all providers"):
+        episode.download()
+    assert attempts == ["VOE", "Doodstream"]
 
 
 def test_a_deleted_voe_video_still_falls_back_when_holding(voe_static, monkeypatch):
