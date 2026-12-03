@@ -110,6 +110,7 @@
       "queue.status.failed": "Fehler",
       "queue.status.cancelled": "Abgebrochen",
       "queue.status.stopping": "Stoppt nach dieser Episode",
+      "queue.joining": "Wird zusammengefügt …",
       "queue.status.partly_failed": "Fertig, {failed} von {total} fehlgeschlagen",
       "widget.title": "Download",
       "widget.downloading": "Lädt herunter...",

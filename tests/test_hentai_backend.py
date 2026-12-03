@@ -492,7 +492,7 @@ def test_haven_download_uses_shared_hls_pipeline_and_skips_existing(
         audio_path.touch()
         return video, audio_path
 
-    def run_ffmpeg(node, label=""):
+    def run_ffmpeg(node, label="", local=False):
         # Stand in for FFmpeg by creating whatever file the command writes
         Path(ffmpeg.compile(node)[-1]).touch()
 
@@ -507,7 +507,7 @@ def test_haven_download_uses_shared_hls_pipeline_and_skips_existing(
         },
     )
 
-    def mux(node, label=""):
+    def mux(node, label="", local=False):
         args = ffmpeg.compile(node)
         muxes.append(args)
         Path(args[-1]).write_text("muxed")
@@ -570,7 +570,7 @@ def test_haven_download_retries_failed_subtitles(
 
     muxes = []
 
-    def mux(node, label=""):
+    def mux(node, label="", local=False):
         args = ffmpeg.compile(node)
         muxes.append(args)
         assert args[args.index("-c:s:1") + 1] == codec
@@ -717,7 +717,7 @@ def test_manual_hls_remuxes_highest_variant_with_requested_audio(monkeypatch, tm
                 )
             return SimpleNamespace(content=name.encode(), raise_for_status=lambda: None)
 
-    def remux(node, *, label):
+    def remux(node, *, label, local=False):
         args = iter(ffmpeg.get_args(node))
         video, audio = [Path(next(args)) for arg in args if arg == "-i"]
         assert video.read_bytes() == b"high.jpg"

@@ -109,7 +109,10 @@
     percentNodes.forEach((node) => {
       node.textContent = `${percent}%`;
     });
-    const speed = (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    const speed =
+      ffmpeg.active && ffmpeg.phase === "joining"
+        ? t("queue.joining", "Joining…")
+        : (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
     speedNode.textContent = ffmpeg.active && ffmpeg.size ? `${ffmpeg.size} · ${speed}` : speed;
     card.hidden = false;
   }

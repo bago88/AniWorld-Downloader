@@ -530,7 +530,12 @@ _IDLE_PROGRESS = {
     "speed": "",
     "bandwidth": "",
     "active": False,
+    "phase": "",
 }
+
+# Local ffmpeg work after the download, such as joining the segment files or
+# converting the container. It runs at disk speed, so its numbers are not shown.
+JOINING = "joining"
 
 
 class _ProgressBoard:
@@ -541,12 +546,17 @@ class _ProgressBoard:
     percent adds up, as the queue counts it in episodes on top of the done ones.
     A thread can be assigned to a queue item so ``by_owner`` can tell several
     running items apart.
+
+    A slot in a local phase (``phase`` set) keeps the download's final numbers
+    and records no size estimates.
     """
 
     def __init__(self):
         self._slots = {}
         self._owners = {}
         self._size_marks = {}
+        self._last_download = {}
+        self._local_seconds = {}
 
     @staticmethod
     def key():
@@ -554,16 +564,49 @@ class _ProgressBoard:
 
     def update(self, key=None, **fields):
         key = self.key() if key is None else key
+        if key not in self._slots:
+            self._last_download.pop(key, None)
         slot = self._slots.setdefault(key, dict(_IDLE_PROGRESS))
         slot.update(fields)
-        if "total_bytes" in fields:
+        if "total_bytes" in fields and not slot["phase"]:
             download_size.record_marks(
                 self._size_marks.setdefault(key, {}),
                 slot["percent"],
                 fields["total_bytes"],
             )
         if not slot["active"]:
+            if slot.get("downloaded_bytes"):
+                self._last_download[key] = slot["downloaded_bytes"]
             del self._slots[key]
+
+    def begin_local_phase(self, phase, key=None):
+        """Show the finished download while local work runs on its files."""
+        key = self.key() if key is None else key
+        slot = self._slots.get(key, {})
+        downloaded = slot.get("downloaded_bytes") or self._last_download.get(key, 0)
+        fields = {
+            "percent": 100.0,
+            "time": "",
+            "speed": "",
+            "bandwidth": "",
+            "active": True,
+            "phase": phase,
+        }
+        if downloaded:
+            fields.update(
+                downloaded_bytes=downloaded,
+                total_bytes=downloaded,
+                total_estimated=False,
+            )
+        self.update(key, **fields)
+
+    def add_local_seconds(self, seconds):
+        key = self.key()
+        self._local_seconds[key] = self._local_seconds.get(key, 0.0) + seconds
+
+    def take_local_seconds(self):
+        """Seconds of local work this thread did since the last call, or None."""
+        return self._local_seconds.pop(self.key(), None)
 
     def get(self, name, default=None, key=None):
         key = self.key() if key is None else key
@@ -603,6 +646,7 @@ def _merged(active):
         "speed": " | ".join(slot["speed"] for slot in active if slot["speed"]),
         "bandwidth": f"{sum(rates):.1f} MB/s" if any(rates) else "",
         "active": True,
+        "phase": _shared_phase(active),
     }
     sized = [slot for slot in active if slot.get("downloaded_bytes")]
     if sized:
@@ -612,6 +656,12 @@ def _merged(active):
         merged["total_bytes"] = sum(totals) if all(totals) else 0
         merged["total_estimated"] = any(slot.get("total_estimated") for slot in sized)
     return merged
+
+
+def _shared_phase(slots):
+    """A phase only counts for the whole item when no slot is still downloading."""
+    phases = {slot.get("phase", "") for slot in slots}
+    return phases.pop() if len(phases) == 1 else ""
 
 
 def _megabytes_per_second(text):
@@ -691,9 +741,18 @@ def get_ffmpeg_progress_by_queue_item():
         return _ffmpeg_progress.by_owner()
 
 
-def _forget_size_marks():
+def _forget_episode_marks():
     with _ffmpeg_progress_lock:
         _ffmpeg_progress.take_size_marks()
+        _ffmpeg_progress.take_local_seconds()
+
+
+def _log_join_time(episode_path, mode):
+    """One line per episode with the time spent joining and converting locally."""
+    with _ffmpeg_progress_lock:
+        seconds = _ffmpeg_progress.take_local_seconds()
+    if seconds is not None:
+        logger.info(f"Joined {episode_path.name} in {seconds:.1f} s ({mode})")
 
 
 def _log_download_size(episode_path, provider_name, mode):
@@ -823,9 +882,13 @@ def _force_cancel_requested(queue_id=None):
 
 
 def _run_ffmpeg_with_progress(
-    node, overwrite_output=True, label="", verify_complete=False
+    node, overwrite_output=True, label="", verify_complete=False, local=False
 ):
     """Run an ffmpeg node and stream its progress output cleanly.
+
+    `local` marks work on files already on disk (joining segments, converting
+    the container): the queue keeps the finished download's numbers and shows
+    the joining phase instead of ffmpeg's disk-speed progress.
 
     Includes stall detection: if FFmpeg stops making progress (same frame/time
     values) for STALL_TIMEOUT seconds the process is killed so the caller's
@@ -898,8 +961,13 @@ def _run_ffmpeg_with_progress(
     written_seconds = None
     skipped_segments = 0
     cancelled = False
+    started = time.monotonic()
 
-    _reset_ffmpeg_progress(active=True)
+    if local:
+        with _ffmpeg_progress_lock:
+            _ffmpeg_progress.begin_local_phase(JOINING)
+    else:
+        _reset_ffmpeg_progress(active=True)
 
     try:
         while True:
@@ -948,7 +1016,7 @@ def _run_ffmpeg_with_progress(
                     if cur_bitrate_str.lower() == "n/a":
                         cur_bitrate_str = ""
                 m = _RE_SIZE.search(line_str)
-                if m:
+                if m and not local:
                     size_val = float(m.group(1))
                     size_unit = m.group(2).lower()
                     size_kb = size_val * (1024 if size_unit == "m" else 1)
@@ -972,22 +1040,23 @@ def _run_ffmpeg_with_progress(
                         "total_estimated": True,
                     }
 
-                # Update global progress for web UI
-                with _ffmpeg_progress_lock:
-                    prev_bw = _ffmpeg_progress.get("bandwidth", "")
-                    _ffmpeg_progress.update(
-                        percent=round(percent, 1),
-                        time=cur_time_str,
-                        speed=cur_speed_str,
-                        bandwidth=cur_bw_str or prev_bw,
-                        active=True,
-                        **size_fields,
-                    )
+                if not local:
+                    with _ffmpeg_progress_lock:
+                        prev_bw = _ffmpeg_progress.get("bandwidth", "")
+                        _ffmpeg_progress.update(
+                            percent=round(percent, 1),
+                            time=cur_time_str,
+                            speed=cur_speed_str,
+                            bandwidth=cur_bw_str or prev_bw,
+                            active=True,
+                            **size_fields,
+                        )
 
                 if debug_mode:
                     logger.info(f"[FFmpeg Progress] {line_str}")
                 elif is_tty:
-                    _print_cli_progress(percent, cur_time_str, cur_speed_str, label)
+                    shown_speed = JOINING if local else cur_speed_str
+                    _print_cli_progress(percent, cur_time_str, shown_speed, label)
 
                 # --- stall and force cancel detection ---
                 if cur_frame != last_frame or cur_time != last_time:
@@ -1038,6 +1107,9 @@ def _run_ffmpeg_with_progress(
         raise
     finally:
         _reset_ffmpeg_progress(active=False)
+        if local:
+            with _ffmpeg_progress_lock:
+                _ffmpeg_progress.add_local_seconds(time.monotonic() - started)
 
     reader_thread.join(timeout=5)
     process.wait()
@@ -1098,6 +1170,7 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
         _run_ffmpeg_with_progress(
             ffmpeg.input(str(temp_path)).output(str(converted), **output_kwargs),
             label=label,
+            local=True,
         )
     except RuntimeError:
         if target_ext != "mp4":
@@ -1118,6 +1191,7 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
                 movflags="+faststart",
             ),
             label=label,
+            local=True,
         )
 
     os.replace(converted, episode_path)
@@ -1246,7 +1320,7 @@ def _download_hls_stream(
                     acodec="copy",
                     **{"metadata:s:a:0": f"language={audio_lang}"},
                 )
-            _run_ffmpeg_with_progress(node, label=ep_label)
+            _run_ffmpeg_with_progress(node, label=ep_label, local=True)
         else:
             _download_full_stream(
                 stream_url,
@@ -1300,12 +1374,14 @@ def download_hanime(self):
     last_error = None
     for attempt in range(1, 4):
         try:
+            _forget_episode_marks()
             _download_hls_stream(
                 self._episode_path,
                 stream_url,
                 _progress_file_name(self),
                 owner=self,
             )
+            _log_join_time(self._episode_path, "hanime")
             return
         except DownloadCancelled:
             raise
@@ -1573,6 +1649,7 @@ def _download_full_stream(
                         **stream_metadata,
                     ),
                     label=ep_label,
+                    local=True,
                 )
                 return "manual"
             finally:
@@ -1649,6 +1726,7 @@ def _download_full_stream_parallel(
                 **stream_metadata,
             ),
             label=ep_label,
+            local=True,
         )
     finally:
         cleanup_temp_files(temp_prefix)
@@ -1788,7 +1866,7 @@ def _download(self, series_folder):
                 raise DownloadCancelled("Download cancelled")
             try:
                 _reset_provider_resolution_cache(self)
-                _forget_size_marks()
+                _forget_episode_marks()
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
                 series_folder.hold()
                 check = downloaded(self._episode_path)
@@ -1909,7 +1987,9 @@ def _download(self, series_folder):
                                         acodec="copy",
                                         **stream_metadata,
                                     )
-                                _run_ffmpeg_with_progress(node, label=ep_label)
+                                _run_ffmpeg_with_progress(
+                                    node, label=ep_label, local=True
+                                )
                                 rendition_done = True
                             finally:
                                 cleanup_temp_files(temp_prefix)
@@ -1938,7 +2018,8 @@ def _download(self, series_folder):
                         _run_ffmpeg_with_progress(
                             ffmpeg.output(
                                 *inputs, str(output_path), c="copy", **episode_metadata
-                            )
+                            ),
+                            local=True,
                         )
                         _finalize_episode(
                             output_path, self._episode_path, ep_label, owner=self
@@ -1951,6 +2032,7 @@ def _download(self, series_folder):
                     if temp_full.exists():
                         temp_full.unlink()
                     _log_download_size(self._episode_path, provider_name, mode)
+                    _log_join_time(self._episode_path, mode)
                     return
 
                 if need_audio:
@@ -1977,6 +2059,7 @@ def _download(self, series_folder):
                                         **{"metadata:s:a:0": f"language={audio_code}"},
                                     ),
                                     label=ep_label,
+                                    local=True,
                                 )
                                 audio_done = True
                             finally:
@@ -2027,7 +2110,8 @@ def _download(self, series_folder):
                 _run_ffmpeg_with_progress(
                     ffmpeg.output(
                         *inputs, str(output_path), c="copy", **episode_metadata
-                    )
+                    ),
+                    local=True,
                 )
                 _finalize_episode(output_path, self._episode_path, ep_label, owner=self)
 
@@ -2036,6 +2120,7 @@ def _download(self, series_folder):
                         f.unlink()
 
                 _log_download_size(self._episode_path, provider_name, "split")
+                _log_join_time(self._episode_path, "split")
                 return
 
             except KeyboardInterrupt:
