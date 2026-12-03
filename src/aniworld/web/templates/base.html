@@ -63,6 +63,9 @@
       {% if library_enabled %}
       <a href="{{ url_for('pages.library') }}" class="top-bar-link" data-i18n="nav.library">Library</a>
       {% endif %}
+      {% if missing_page_enabled %}
+      <a href="{{ url_for('pages.missing') }}" class="top-bar-link" data-i18n="nav.missing">Missing</a>
+      {% endif %}
       {% if autosync_enabled and (not auth_enabled or (current_user and current_user.role == 'admin')) %}
       <a href="{{ url_for('pages.autosync') }}" class="top-bar-link has-ribbon">
         <span data-i18n="nav.autosync">Auto-Sync</span>

@@ -25,6 +25,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["download_widget"] is False
     assert settings["queue_title_link"] is False
     assert settings["queue_move_ends"] is False
+    assert settings["missing_page"] is False
     assert settings["show_download_size"] is False
     assert settings["queue_eta"] is False
     assert settings["enable_htv"] is False
@@ -69,6 +70,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("download_widget", "ANIWORLD_DOWNLOAD_WIDGET"),
         ("queue_title_link", "ANIWORLD_QUEUE_TITLE_LINK"),
         ("queue_move_ends", "ANIWORLD_QUEUE_MOVE_ENDS"),
+        ("missing_page", "ANIWORLD_MISSING_PAGE"),
         ("show_download_size", "ANIWORLD_SHOW_DOWNLOAD_SIZE"),
         ("queue_eta", "ANIWORLD_QUEUE_ETA"),
         ("enable_htv", "ANIWORLD_ENABLE_HTV"),

@@ -3314,3 +3314,81 @@ body[data-modal="open"] .download-widget {
   margin-left: 6px;
   text-transform: uppercase;
 }
+
+/* ===== Missing episodes ===== */
+.missing-status {
+  margin-bottom: 14px;
+}
+
+.missing-status .progress-track {
+  margin-top: 6px;
+}
+
+.missing-series {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.missing-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.missing-head > div:first-child {
+  min-width: 0;
+}
+
+.missing-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.missing-seasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.missing-season .link-btn {
+  background: none;
+  border: none;
+  padding: 0 0 0 4px;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.missing-actions select {
+  width: auto;
+}
+
+.missing-extra {
+  margin-top: 20px;
+}
+
+.missing-extra summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.missing-link-row {
+  border-top: 1px solid var(--border-soft);
+  padding: 12px 0;
+}
