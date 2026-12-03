@@ -18,6 +18,7 @@ from ..config import (
 )
 from ..env import quote_env_value
 from ..logger import get_logger
+from ..models.common import download_control
 from ..models.common.hls import MAX_CONCURRENCY, get_concurrency
 from . import paths, schedule, webhook
 from .media import SITE_KEYS, SITE_LABELS, SITES_OFF_BY_DEFAULT, WORKING_PROVIDERS
@@ -216,6 +217,21 @@ def queue_title_link_enabled():
 def queue_move_ends_enabled():
     """Queued items get buttons that move them straight to the top or bottom."""
     return _flag("ANIWORLD_QUEUE_MOVE_ENDS")
+
+
+def download_controls_enabled():
+    """A pause button for all downloads and a cap on their combined rate."""
+    return download_control.download_controls_enabled()
+
+
+def max_download_rate_setting():
+    """The cap as stored, in MB/s, also while the controls are switched off."""
+    try:
+        return download_control.parse_rate(
+            os.environ.get("ANIWORLD_MAX_DOWNLOAD_RATE", "")
+        )
+    except ValueError:
+        return 0.0
 
 
 def download_size_enabled():
@@ -504,6 +520,8 @@ def read_settings():
         "download_widget": download_widget_enabled(),
         "queue_title_link": queue_title_link_enabled(),
         "queue_move_ends": queue_move_ends_enabled(),
+        "download_controls": download_controls_enabled(),
+        "max_download_rate": max_download_rate_setting(),
         "show_download_size": download_size_enabled(),
         "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
@@ -552,6 +570,7 @@ _BOOL_SETTINGS = {
     "download_widget": "ANIWORLD_DOWNLOAD_WIDGET",
     "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
     "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
+    "download_controls": "ANIWORLD_DOWNLOAD_CONTROLS",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
@@ -672,6 +691,13 @@ def update_settings(data):
             )
         updates["ANIWORLD_HLS_CONCURRENCY"] = str(count)
 
+    if "max_download_rate" in data:
+        try:
+            rate = download_control.parse_rate(data["max_download_rate"])
+        except ValueError:
+            raise SettingsError("Invalid max_download_rate") from None
+        updates["ANIWORLD_MAX_DOWNLOAD_RATE"] = _rate_text(rate)
+
     if "output_format" in data:
         fmt = str(data["output_format"]).strip().lower().lstrip(".")
         if fmt not in OUTPUT_FORMATS:
@@ -691,8 +717,10 @@ def update_settings(data):
     if "webhook" in data:
         _collect_webhook(data["webhook"], updates)
 
+    rate_before = download_control.max_download_rate()
     for key, value in updates.items():
         os.environ[key] = value
+    _after_download_controls_change(rate_before)
 
     if discord_changed:
         _persist(updates, DISCORD_KEYS, "Discord")
@@ -700,6 +728,18 @@ def update_settings(data):
     _persist(updates, WEBHOOK_KEYS, "webhook", quote=True)
 
     return discord_changed
+
+
+def _rate_text(rate):
+    return f"{rate:g}" if rate else ""
+
+
+def _after_download_controls_change(rate_before):
+    if not download_controls_enabled():
+        download_control.download_pause.resume(" (download controls switched off)")
+    rate = download_control.max_download_rate()
+    if rate != rate_before:
+        logger.info("Download rate limit set to %s", download_control.format_rate(rate))
 
 
 # ---------------------------------------------------------------------------
@@ -730,6 +770,14 @@ def _env_sections():
                 (
                     "ANIWORLD_QUEUE_MOVE_ENDS",
                     _one_or_zero(queue_move_ends_enabled()),
+                ),
+                (
+                    "ANIWORLD_DOWNLOAD_CONTROLS",
+                    _one_or_zero(download_controls_enabled()),
+                ),
+                (
+                    "ANIWORLD_MAX_DOWNLOAD_RATE",
+                    _rate_text(max_download_rate_setting()),
                 ),
                 (
                     "ANIWORLD_SHOW_DOWNLOAD_SIZE",

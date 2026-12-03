@@ -124,6 +124,23 @@
             slows every episode down.
           </p>
 
+          <label class="checkbox">
+            <input type="checkbox" id="downloadControls" data-setting="download_controls" data-reload="1" />
+            <span data-i18n="settings.download_controls">Pause button and maximum download rate</span>
+          </label>
+          <div class="control-row" id="maxDownloadRateRow" hidden>
+            <label class="field field-compact">
+              <span data-i18n="settings.max_download_rate">Maximum download rate (MB/s)</span>
+              <input type="number" id="maxDownloadRate" min="0" step="0.5" inputmode="decimal"
+                data-i18n-placeholder="settings.max_download_rate_unlimited" placeholder="Unlimited" />
+            </label>
+          </div>
+          <p class="hint" data-i18n="settings.download_controls_hint">
+            The queue and the download card get a button that pauses every download, for example while you need the
+            line for something else, and can resume on its own after 15, 30 or 60 minutes. The rate limit caps all
+            downloads together and applies right away, empty or 0 means unlimited. A pause ends when the app restarts.
+          </p>
+
           <h3 data-i18n="settings.output_format">Output Format</h3>
           <div class="control-row">
             <label class="field field-compact">

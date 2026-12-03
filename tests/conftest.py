@@ -120,6 +120,15 @@ def fresh_autosync_anchor(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def downloads_not_paused():
+    """A pause is process wide and would hold every later download back."""
+    from aniworld.models.common.download_control import download_pause
+
+    yield
+    download_pause.resume()
+
+
+@pytest.fixture(autouse=True)
 def fresh_library_scans():
     """Cached library scans are keyed by folder and would outlive a test."""
     from aniworld.web import library

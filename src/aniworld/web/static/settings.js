@@ -114,6 +114,8 @@
     document.querySelectorAll("[data-setting]").forEach((box) => {
       box.checked = Boolean(settings[box.dataset.setting]);
     });
+    el("maxDownloadRateRow").hidden = !settings.download_controls;
+    el("maxDownloadRate").value = settings.max_download_rate ? String(settings.max_download_rate) : "";
 
     showPathPreview(settings.path_preview);
 
@@ -198,6 +200,10 @@
 
   el("hlsConcurrency").addEventListener("change", () => {
     save({ hls_concurrency: Number(el("hlsConcurrency").value) });
+  });
+
+  el("maxDownloadRate").addEventListener("change", () => {
+    save({ max_download_rate: el("maxDownloadRate").value.trim() });
   });
 
   /* ===== Provider fallback order =====

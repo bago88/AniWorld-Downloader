@@ -118,6 +118,12 @@
       </span>
     </a>
     <div class="download-widget-controls">
+      {% if download_controls_enabled %}
+      <button type="button" class="download-widget-btn" data-widget-pause data-i18n-title="pause.pause"
+        title="Pause">
+        <i class="fa-solid fa-pause" aria-hidden="true"></i>
+      </button>
+      {% endif %}
       <button type="button" class="download-widget-btn" data-widget-collapse data-i18n-title="widget.collapse"
         title="Collapse" aria-expanded="true">
         <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>

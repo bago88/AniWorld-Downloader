@@ -18,6 +18,9 @@
   const clearBtn = document.getElementById("clearCompletedBtn");
   const etaNode = document.getElementById("queueEta");
   const moveEnds = list.dataset.moveEnds === "1";
+  const pauseBtn = document.getElementById("pauseDownloadsBtn");
+  const pauseDuration = document.getElementById("pauseDuration");
+  const pauseHint = document.getElementById("pauseHint");
 
   const PAGE_SIZE = 25;
   // Fast only while something is queued or running; an idle queue barely changes.
@@ -39,6 +42,7 @@
   let inFlight = false;
   let loaded = false;
   let busy = false;
+  let paused = false;
 
   /* ===== Formatting ===== */
   const STATUS_LABELS = {
@@ -88,10 +92,10 @@
      the phase is shown instead. */
   function speedLabel(item, ffmpeg) {
     if (item.status !== "running") return "";
-    const speed =
-      ffmpeg.active && ffmpeg.phase === "joining"
-        ? t("queue.joining", "Joining…")
-        : (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    const joining = ffmpeg.active && ffmpeg.phase === "joining";
+    let speed = (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    if (joining) speed = t("queue.joining", "Joining…");
+    else if (paused) speed = t("pause.paused", "Paused");
     // "size" is only sent with the download size setting on
     return ffmpeg.active && ffmpeg.size ? `${ffmpeg.size} · ${speed}` : speed;
   }
@@ -446,6 +450,7 @@
         return refresh();
       }
 
+      paintPause(data.download_controls);
       render(data.items || [], data.ffmpeg_progress_by_item || {});
       paintControls(data.counts);
       paintEta(data.queue_eta);
@@ -478,6 +483,38 @@
     clearTimeout(timer);
     if (document.hidden) return;
     timer = setTimeout(refresh, busy ? BUSY_POLL : IDLE_POLL);
+  }
+
+  /* ===== Pause ===== */
+  function paintPause(controls) {
+    if (!pauseBtn || !controls) return;
+    paused = Boolean(controls.paused);
+    pauseBtn.textContent = paused ? t("pause.resume", "Resume") : t("pause.pause", "Pause");
+    pauseDuration.hidden = paused;
+    pauseHint.hidden = !paused;
+    if (!paused) return;
+    pauseHint.textContent =
+      controls.resume_in_seconds == null
+        ? t("pause.hint", "Downloads are paused until you resume them.")
+        : t("pause.hint_auto", "Downloads are paused, they resume in {time}.", {
+            time: formatDuration(Math.max(1, Math.ceil(controls.resume_in_seconds / 60)) * 60)
+          });
+  }
+
+  if (pauseBtn) {
+    pauseBtn.addEventListener("click", async () => {
+      try {
+        const controls = paused
+          ? await apiSend("/api/downloads/resume", "POST")
+          : await apiSend("/api/downloads/pause", "POST", {
+              minutes: pauseDuration.value ? Number(pauseDuration.value) : null
+            });
+        paintPause(controls);
+        refresh();
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
   }
 
   /* ===== Events ===== */

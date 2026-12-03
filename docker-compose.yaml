@@ -34,6 +34,8 @@ services:
     #   ANIWORLD_DOWNLOAD_WIDGET: "0"  # Floating download progress card
     #   ANIWORLD_QUEUE_TITLE_LINK: "0"  # Queue titles open their series
     #   ANIWORLD_QUEUE_MOVE_ENDS: "0"  # Queue buttons to move an item to the top/bottom
+    #   ANIWORLD_DOWNLOAD_CONTROLS: "0"  # Pause button for all downloads and a rate limit
+    #   ANIWORLD_MAX_DOWNLOAD_RATE: ""  # MB/s for all downloads together, empty = unlimited
     #   ANIWORLD_QUEUE_ETA: "0"  # Estimated time left for the download and the queue
 
     #   # Web UI sites

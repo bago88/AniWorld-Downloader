@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import ffmpeg
 import pytest
 
-from aniworld.models.common import common, parallel_hls
+from aniworld.models.common import common, download_control, parallel_hls
 from aniworld.models.common.hls import HLSUnsupported
 
 BASE = "https://cdn.example/hls"
@@ -34,7 +34,7 @@ class FakeCdn:
         self.headers = []
         self.lock = threading.Lock()
 
-    def get(self, url, headers=None, timeout=None):
+    def get(self, url, headers=None, timeout=None, stream=False):
         path, _, query = url.partition("?")
         name = path.rsplit("/", 1)[-1]
         token = query.removeprefix("t=")
@@ -641,3 +641,56 @@ def test_two_queue_items_keep_their_own_progress_and_cancel(work, cdn, monkeypat
     assert paths[0].read_bytes() == b"".join(str(i).encode() for i in range(20))
     assert stats.segments == 20
     assert common.get_ffmpeg_progress_by_queue_item() == {}
+
+
+# ---------------------------------------------------------------------------
+# Pause and rate limit
+# ---------------------------------------------------------------------------
+def test_a_paused_download_holds_its_segments_and_finishes_after_resume(work, cdn):
+    fake = cdn(tokenized(20))
+    download_control.download_pause.pause()
+    result = {}
+    thread = threading.Thread(
+        target=lambda: result.update(out=download(work)), daemon=True
+    )
+    thread.start()
+    time.sleep(0.3)
+    assert fake.segment_requests() == []
+    assert thread.is_alive()
+
+    download_control.download_pause.resume()
+    thread.join(10)
+    (video,), stats = result["out"]
+    assert video.read_bytes() == b"".join(str(i).encode() for i in range(20))
+    assert stats.segments == 20
+
+
+class CountingLimiter:
+    def __init__(self):
+        self.consumed = 0
+        self.lock = threading.Lock()
+
+    def active(self):
+        return True
+
+    def consume(self, nbytes, on_tick=None):
+        with self.lock:
+            self.consumed += nbytes
+
+
+def test_every_segment_is_drawn_from_the_shared_rate_limit(work, cdn, monkeypatch):
+    limiter = CountingLimiter()
+    monkeypatch.setattr(download_control, "rate_limiter", limiter)
+    fake = cdn(tokenized(12))
+    streamed = []
+    real_get = fake.get
+
+    def get(url, headers=None, timeout=None, stream=False):
+        if ".ts" in url:
+            streamed.append(stream)
+        return real_get(url, headers, timeout)
+
+    fake.get = get
+    (video,), _ = download(work)
+    assert limiter.consumed == video.stat().st_size
+    assert streamed == [True] * 12

@@ -22,6 +22,7 @@ from urllib.parse import urljoin
 import niquests
 
 from . import download_size
+from .download_control import download_pause, limited_request, read_body
 
 try:
     from ...config import DEFAULT_USER_AGENT, logger
@@ -140,17 +141,25 @@ def _fetch_bytes(url, headers, stop=None):
     already failed or was cancelled.
     """
     stop = stop or threading.Event()
-    last_error = None
-    for attempt in range(SEGMENT_RETRIES):
+
+    def raise_if_stopped():
         if stop.is_set():
             raise _common().DownloadCancelled("Download stopped")
+
+    last_error = None
+    for attempt in range(SEGMENT_RETRIES):
+        raise_if_stopped()
         try:
-            resp = _session().get(url, headers=headers, timeout=SEGMENT_TIMEOUT)
+            resp = _session().get(
+                url, headers=headers, timeout=SEGMENT_TIMEOUT, **limited_request()
+            )
             resp.raise_for_status()
-            content = resp.content
+            content = read_body(resp, raise_if_stopped)
             if not content:
                 raise ValueError("empty response body")
             return content
+        except _common().DownloadCancelled:
+            raise
         except Exception as err:
             last_error = err
             if attempt < SEGMENT_RETRIES - 1:
@@ -469,6 +478,7 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
 
     def _fetch_segment(segment):
         check_cancelled()
+        download_pause.wait_while_paused(check_cancelled)
         uri, key, sequence = segment
         data = _fetch_bytes(uri, headers, stop)
         if key is None:

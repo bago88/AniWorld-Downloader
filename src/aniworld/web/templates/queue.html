@@ -6,8 +6,20 @@
 <div class="container container-narrow">
   <div class="page-head">
     <h1 data-i18n="queue.title">Download Queue</h1>
-    <button class="btn btn-ghost" id="clearCompletedBtn" data-i18n="queue.clear_finished">Clear finished</button>
+    <div class="page-head-actions">
+      {% if download_controls %}
+      <select id="pauseDuration" class="queue-sort" data-i18n-title="pause.duration" title="Resume automatically">
+        <option value="" data-i18n="pause.until_resumed">Until resumed</option>
+        <option value="15" data-i18n="pause.minutes_15">15 min</option>
+        <option value="30" data-i18n="pause.minutes_30">30 min</option>
+        <option value="60" data-i18n="pause.minutes_60">60 min</option>
+      </select>
+      <button class="btn btn-secondary" id="pauseDownloadsBtn" data-i18n="pause.pause">Pause</button>
+      {% endif %}
+      <button class="btn btn-ghost" id="clearCompletedBtn" data-i18n="queue.clear_finished">Clear finished</button>
+    </div>
   </div>
+  {% if download_controls %}<p class="page-hint" id="pauseHint" hidden></p>{% endif %}
   {% if queue_eta %}<p class="page-hint" id="queueEta" hidden></p>{% endif %}
 
   <div class="queue-controls">

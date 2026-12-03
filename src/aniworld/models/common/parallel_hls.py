@@ -22,6 +22,7 @@ from pathlib import Path
 import niquests
 
 from . import hls
+from .download_control import download_pause, limited_request, read_body
 from .hls import HLSUnsupported
 
 PARALLEL_HLS_PROVIDERS = frozenset({"VOE", "Filemoon", "Vidmoly"})
@@ -226,17 +227,24 @@ class _ParallelDownload:
         return response.text
 
     def _fetch_bytes(self, url, stop):
+        def raise_if_stopped():
+            if stop.is_set():
+                raise _Stopped()
+
         last_error = None
         for attempt in range(SEGMENT_ATTEMPTS):
             if attempt:
                 self.stats.count_retry()
                 if stop.wait(RETRY_DELAYS[attempt - 1]):
                     raise _Stopped()
-            elif stop.is_set():
-                raise _Stopped()
+            raise_if_stopped()
+            download_pause.wait_while_paused(raise_if_stopped)
             try:
                 response = self._session().get(
-                    url, headers=self.headers, timeout=hls.SEGMENT_TIMEOUT
+                    url,
+                    headers=self.headers,
+                    timeout=hls.SEGMENT_TIMEOUT,
+                    **limited_request(),
                 )
             except Exception as err:
                 last_error = err
@@ -245,10 +253,17 @@ class _ParallelDownload:
                 raise _SegmentRefused(response.status_code)
             if response.status_code >= 400:
                 last_error = f"HTTP {response.status_code}"
-            elif not response.content:
-                last_error = "empty response body"
-            else:
-                return response.content
+                continue
+            try:
+                content = read_body(response, raise_if_stopped)
+            except _Stopped:
+                raise
+            except Exception as err:
+                last_error = err
+                continue
+            if content:
+                return content
+            last_error = "empty response body"
         raise SegmentFailed(
             f"{_short(url)} failed after {SEGMENT_ATTEMPTS} attempts: {last_error}"
         )

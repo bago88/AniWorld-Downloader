@@ -8,6 +8,7 @@ from flask import Blueprint
 
 from . import (
     api_autosync,
+    api_downloads,
     api_keys,
     api_library,
     api_media,
@@ -57,6 +58,7 @@ def register_blueprints(app):
     for module in (
         api_media,
         api_queue,
+        api_downloads,
         api_settings,
         api_library,
         api_storage,
