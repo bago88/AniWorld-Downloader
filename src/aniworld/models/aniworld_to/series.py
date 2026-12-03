@@ -235,19 +235,33 @@ class AniworldSeries:
         return groups
 
     @cached_property
-    def _season_urls(self):
+    def _season_nav(self):
         nav = re.search(
             r'<nav\b[^>]*\bid="season-nav"[^>]*>(.*?)</nav>', self._html, re.DOTALL
         )
-        if not nav:
-            return []
+        return nav[1] if nav else ""
+
+    def _season_url(self, path):
+        return normalize_aniworld_url(urljoin(self.url, path))
+
+    @cached_property
+    def _season_urls(self):
         slug = re.escape(self.url.rsplit("/", 1)[-1])
-        paths = re.findall(rf'href="(/anime/{slug}/staffel-\d+)"', nav[1])
-        return list(
-            dict.fromkeys(
-                normalize_aniworld_url(urljoin(self.url, path)) for path in paths
+        paths = re.findall(rf'href="(/anime/{slug}/staffel-\d+)"', self._season_nav)
+        return list(dict.fromkeys(self._season_url(path) for path in paths))
+
+    @cached_property
+    def _shown_season_url(self):
+        """The season whose episodes this page lists, marked as the current pill."""
+        for tag in re.findall(r"<a\b[^>]*>", self._season_nav):
+            attrs = attributes(tag)
+            current = attrs.get("aria-current") == "page" or "is-current" in (
+                attrs.get("class", "").split()
             )
-        )
+            if current and attrs.get("href"):
+                url = self._season_url(attrs["href"])
+                return url if url in self._season_urls else None
+        return None
 
     def __extract_title(self):
         """Read the series name from the hero heading."""
@@ -318,7 +332,11 @@ class AniworldSeries:
         return any(url.endswith("/filme") for url in self._season_urls)
 
     def __extract_seasons(self):
-        seasons = [AniworldSeason(url, series=self) for url in self._season_urls]
+        shown = self._shown_season_url
+        seasons = [
+            AniworldSeason(url, series=self, html=self._html if url == shown else None)
+            for url in self._season_urls
+        ]
         return sorted(
             seasons, key=lambda season: (season.are_movies, season.season_number)
         )
