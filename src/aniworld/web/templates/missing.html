@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Missing episodes - AniWorld Downloader{% endblock %}
+
+{% block content %}
+<div class="container container-narrow">
+  <div class="page-head">
+    <h1 data-i18n="missing.title">Missing episodes</h1>
+    <button class="btn btn-ghost" id="missingScanAll" data-i18n="missing.check_all">Check all again</button>
+  </div>
+  <p class="page-hint" data-i18n="missing.hint">
+    Library series with episodes that are out on AniWorld or S.to but not on disk. Series are checked in the
+    background one at a time and the result is kept for 6 hours. Nothing is downloaded until you press a button.
+  </p>
+  <div class="missing-status" id="missingStatus"></div>
+  <div class="library-tree" id="missingList"></div>
+
+  <details class="card missing-extra" id="missingUnlinked" hidden>
+    <summary><span data-i18n="missing.unlinked">Folders without a series link</span> (<span data-count></span>)</summary>
+    <p class="hint" data-i18n="missing.unlinked_hint">
+      These folders were never downloaded here, so it is not known which series they hold. Paste the AniWorld or
+      S.to link or search for it.
+    </p>
+    <div data-rows></div>
+  </details>
+
+  <details class="card missing-extra" id="missingIgnored" hidden>
+    <summary><span data-i18n="missing.ignored">Ignored seasons</span> (<span data-count></span>)</summary>
+    <div data-rows></div>
+  </details>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.HOME_URL = {{ url_for('pages.index') | tojson }};</script>
+<script src="{{ url_for('static', filename='missing.js') }}?v={{ app_version }}"></script>
+{% endblock %}

@@ -234,6 +234,11 @@ def max_download_rate_setting():
         return 0.0
 
 
+def missing_page_enabled():
+    """A page listing library series with released episodes not on disk yet."""
+    return _flag("ANIWORLD_MISSING_PAGE")
+
+
 def download_size_enabled():
     """Loaded and projected size next to a running download's speed."""
     return _flag("ANIWORLD_SHOW_DOWNLOAD_SIZE")
@@ -522,6 +527,7 @@ def read_settings():
         "queue_move_ends": queue_move_ends_enabled(),
         "download_controls": download_controls_enabled(),
         "max_download_rate": max_download_rate_setting(),
+        "missing_page": missing_page_enabled(),
         "show_download_size": download_size_enabled(),
         "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
@@ -571,6 +577,7 @@ _BOOL_SETTINGS = {
     "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
     "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
     "download_controls": "ANIWORLD_DOWNLOAD_CONTROLS",
+    "missing_page": "ANIWORLD_MISSING_PAGE",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
@@ -771,6 +778,7 @@ def _env_sections():
                     "ANIWORLD_QUEUE_MOVE_ENDS",
                     _one_or_zero(queue_move_ends_enabled()),
                 ),
+                ("ANIWORLD_MISSING_PAGE", _one_or_zero(missing_page_enabled())),
                 (
                     "ANIWORLD_DOWNLOAD_CONTROLS",
                     _one_or_zero(download_controls_enabled()),

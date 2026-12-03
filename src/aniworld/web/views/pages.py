@@ -83,7 +83,11 @@ def index():
 def _linked_series():
     """The series a queue title link asks to open, as {"url", "site"}, or None."""
     raw = request.args.get("series")
-    if raw is None or not settings_store.queue_title_link_enabled():
+    links_on = (
+        settings_store.queue_title_link_enabled()
+        or settings_store.missing_page_enabled()
+    )
+    if raw is None or not links_on:
         return None
     try:
         linked = series_link_target(raw)
@@ -143,6 +147,13 @@ def library():
     return render_template(
         "library.html", library_storage=settings_store.library_storage_enabled()
     )
+
+
+@bp.route("/missing")
+def missing():
+    if not settings_store.missing_page_enabled():
+        abort(404)
+    return render_template("missing.html")
 
 
 @bp.route("/autosync")

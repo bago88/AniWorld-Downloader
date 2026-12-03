@@ -189,6 +189,30 @@ _TABLES = (
         expires_at TEXT
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS missing_checks (
+        folder_key TEXT PRIMARY KEY,
+        series_url TEXT NOT NULL,
+        checked_at REAL NOT NULL,
+        result TEXT,
+        error TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS missing_links (
+        folder_key TEXT PRIMARY KEY,
+        series_url TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS missing_ignores (
+        folder TEXT NOT NULL,
+        season INTEGER NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (folder, season)
+    )
+    """,
 )
 
 # Created after the migrations, since some cover columns that older databases lack.
@@ -1131,3 +1155,91 @@ def delete_api_key(key_id):
     with session() as conn:
         cur = conn.execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Missing episodes page
+# ---------------------------------------------------------------------------
+def series_download_history():
+    """Every series ever queued, newest first, to tell which folder is which series."""
+    with session() as conn:
+        return _rows(
+            conn,
+            "SELECT series_url, title, language, custom_path_id, series_folder "
+            "FROM download_queue ORDER BY id DESC",
+        )
+
+
+def active_series_urls():
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT series_url FROM download_queue "
+            "WHERE status IN ('queued', 'running')"
+        ).fetchall()
+        return {row["series_url"] for row in rows}
+
+
+def missing_checks():
+    with session() as conn:
+        rows = _rows(conn, "SELECT * FROM missing_checks")
+    for row in rows:
+        row["result"] = json.loads(row["result"]) if row["result"] else None
+    return {row["folder_key"]: row for row in rows}
+
+
+def save_missing_check(folder_key, series_url, checked_at, result=None, error=None):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO missing_checks (folder_key, series_url, checked_at, result, error) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(folder_key) DO UPDATE SET "
+            "series_url = excluded.series_url, checked_at = excluded.checked_at, "
+            "result = excluded.result, error = excluded.error",
+            (
+                folder_key,
+                series_url,
+                checked_at,
+                None if result is None else json.dumps(result),
+                error,
+            ),
+        )
+
+
+def missing_links():
+    with session() as conn:
+        rows = conn.execute("SELECT folder_key, series_url FROM missing_links")
+        return {row["folder_key"]: row["series_url"] for row in rows.fetchall()}
+
+
+def set_missing_link(folder_key, series_url):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO missing_links (folder_key, series_url) VALUES (?, ?) "
+            "ON CONFLICT(folder_key) DO UPDATE SET series_url = excluded.series_url",
+            (folder_key, series_url),
+        )
+
+
+def missing_ignores():
+    with session() as conn:
+        return _rows(
+            conn,
+            "SELECT folder, season, reason FROM missing_ignores "
+            "ORDER BY folder COLLATE NOCASE, season",
+        )
+
+
+def add_missing_ignore(folder, season, reason=""):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO missing_ignores (folder, season, reason) VALUES (?, ?, ?) "
+            "ON CONFLICT(folder, season) DO UPDATE SET reason = excluded.reason",
+            (folder, season, reason),
+        )
+
+
+def remove_missing_ignore(folder, season):
+    with session() as conn:
+        conn.execute(
+            "DELETE FROM missing_ignores WHERE folder = ? AND season = ?",
+            (folder, season),
+        )
