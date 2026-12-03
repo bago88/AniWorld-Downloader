@@ -5,7 +5,7 @@ from flask import Response, jsonify, request
 from ...logger import get_logger
 from .. import db, worker
 from ..media import SELF_HOSTED_LANGUAGES, mangafire_format
-from ..settings_store import english_sub_disabled
+from ..settings_store import download_size_enabled, english_sub_disabled
 
 logger = get_logger(__name__)
 
@@ -108,20 +108,9 @@ def list_queue():
     Paged rows leave out `episodes`, the largest column by far and one the list
     never displays; fetch the queue unpaged if you need it.
     """
-    from ...models.common.common import (
-        get_ffmpeg_progress,
-        get_ffmpeg_progress_by_queue_item,
-    )
-
     args = request.args
     if not any(arg in args for arg in _PAGE_ARGS):
-        return jsonify(
-            {
-                "items": db.get_queue(),
-                "ffmpeg_progress": get_ffmpeg_progress(),
-                "ffmpeg_progress_by_item": get_ffmpeg_progress_by_queue_item(),
-            }
-        )
+        return jsonify({"items": db.get_queue(), **_live_progress()})
 
     status = args.get("status") or None
     if status and status not in _STATUS_FILTERS:
@@ -156,10 +145,37 @@ def list_queue():
             "limit": limit,
             "offset": offset,
             "counts": counts,
-            "ffmpeg_progress": get_ffmpeg_progress(),
-            "ffmpeg_progress_by_item": get_ffmpeg_progress_by_queue_item(),
+            **_live_progress(),
         }
     )
+
+
+_SIZE_FIELDS = ("downloaded_bytes", "total_bytes", "total_estimated")
+
+
+def _with_size(progress, show):
+    """Adds the size label when the setting is on, drops the raw bytes when off."""
+    if show:
+        from ...models.common.download_size import size_label
+
+        return {**progress, "size": size_label(progress)}
+    return {key: value for key, value in progress.items() if key not in _SIZE_FIELDS}
+
+
+def _live_progress():
+    from ...models.common.common import (
+        get_ffmpeg_progress,
+        get_ffmpeg_progress_by_queue_item,
+    )
+
+    show = download_size_enabled()
+    return {
+        "ffmpeg_progress": _with_size(get_ffmpeg_progress(), show),
+        "ffmpeg_progress_by_item": {
+            item: _with_size(progress, show)
+            for item, progress in get_ffmpeg_progress_by_queue_item().items()
+        },
+    }
 
 
 def queue_counts():

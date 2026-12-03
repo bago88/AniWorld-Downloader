@@ -84,7 +84,9 @@
      reader a second later, so the reading stays in MB/s and just starts at 0. */
   function speedLabel(item, ffmpeg) {
     if (item.status !== "running") return "";
-    return (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    const speed = (ffmpeg.active && ffmpeg.bandwidth) || "0 MB/s";
+    // "size" is only sent with the download size setting on
+    return ffmpeg.active && ffmpeg.size ? `${ffmpeg.size} · ${speed}` : speed;
   }
 
   function formatDuration(seconds) {

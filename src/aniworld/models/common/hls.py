@@ -21,6 +21,8 @@ from urllib.parse import urljoin
 
 import niquests
 
+from . import download_size
+
 try:
     from ...config import DEFAULT_USER_AGENT, logger
 except ImportError:
@@ -361,6 +363,11 @@ class _ProgressTracker:
         self._slot = self._common._ffmpeg_progress.key()
         self._rate = self._common.RateMeter(start_bytes=0)
         self._bandwidth = ""
+        # The audio track continues the count where the video track stopped.
+        with self._common._ffmpeg_progress_lock:
+            self._earlier_bytes = self._common._ffmpeg_progress.get(
+                "downloaded_bytes", 0, key=self._slot
+            )
 
     def advance(self, chunk_size):
         self.done += 1
@@ -368,8 +375,10 @@ class _ProgressTracker:
         self._rate.add(self.bytes_written)
         self._bandwidth = self._rate.label() or self._bandwidth
 
-        percent = round(self.done / self.total * 100, 1) if self.total else 0.0
+        fraction = self.done / self.total if self.total else 0.0
+        percent = round(fraction * 100, 1)
         counter = f"{self.done}/{self.total}"
+        estimate = download_size.estimate_total(self.bytes_written, fraction)
 
         with self._common._ffmpeg_progress_lock:
             self._common._ffmpeg_progress.update(
@@ -379,6 +388,9 @@ class _ProgressTracker:
                 speed="",
                 bandwidth=self._bandwidth,
                 active=True,
+                downloaded_bytes=self._earlier_bytes + self.bytes_written,
+                total_bytes=self._earlier_bytes + estimate if estimate else 0,
+                total_estimated=self.done < self.total,
             )
 
         self._common._print_cli_progress(percent, counter, self._bandwidth, self.label)

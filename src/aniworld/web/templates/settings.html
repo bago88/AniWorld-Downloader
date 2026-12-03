@@ -193,6 +193,15 @@
           </p>
 
           <label class="checkbox">
+            <input type="checkbox" id="showDownloadSize" data-setting="show_download_size" />
+            <span data-i18n="settings.show_download_size">Show the download size</span>
+          </label>
+          <p class="hint" data-i18n="settings.show_download_size_hint">
+            Shows how much of a running download has arrived and the expected total, e.g. "312 MB / ~1.2 GB".
+            Most hosters do not announce the size, so the total is estimated from the progress so far and marked with ~.
+          </p>
+
+          <label class="checkbox">
             <input type="checkbox" id="movieFolder" data-setting="movie_folder" />
             <span data-i18n="settings.movie_folder">Wrap movies in their own folder</span>
           </label>

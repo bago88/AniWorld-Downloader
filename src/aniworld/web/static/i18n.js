@@ -205,6 +205,9 @@
       "settings.download_widget": "Download-Fortschritt auf jeder Seite zeigen",
       "settings.download_widget_hint":
         "Eine kleine Karte in der Ecke zeigt den laufenden Download, während du weitersuchst. Ein Klick öffnet die Warteschlange.",
+      "settings.show_download_size": "Download-Größe anzeigen",
+      "settings.show_download_size_hint":
+        "Zeigt, wie viel eines laufenden Downloads schon geladen ist und die erwartete Gesamtgröße, z. B. „312 MB / ~1.2 GB“. Die meisten Hoster nennen die Größe nicht, deshalb wird sie aus dem bisherigen Fortschritt geschätzt und mit ~ markiert.",
       "settings.enable_htv_hint": "Erwachsenen-Animation. Standardmäßig aus.",
       "settings.enable_hentaitv_hint":
         "Erwachsenen-Animation mit englischen Untertiteln. Standardmäßig aus.",
