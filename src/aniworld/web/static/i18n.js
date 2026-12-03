@@ -209,6 +209,9 @@
       "settings.queue_title_link": "Titel in der Warteschlange mit ihrer Serie verlinken",
       "settings.queue_title_link_hint":
         "Ein Klick auf einen Titel in der Warteschlange oder in der Download-Karte öffnet die Serie wieder auf der Startseite.",
+      "settings.show_download_size": "Download-Größe anzeigen",
+      "settings.show_download_size_hint":
+        "Zeigt, wie viel eines laufenden Downloads schon geladen ist und die erwartete Gesamtgröße, z. B. „312 MB / ~1.2 GB“. Die meisten Hoster nennen die Größe nicht, deshalb wird sie aus dem bisherigen Fortschritt geschätzt und mit ~ markiert.",
       "settings.enable_htv_hint": "Erwachsenen-Animation. Standardmäßig aus.",
       "settings.enable_hentaitv_hint":
         "Erwachsenen-Animation mit englischen Untertiteln. Standardmäßig aus.",

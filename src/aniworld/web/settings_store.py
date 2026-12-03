@@ -213,6 +213,11 @@ def queue_title_link_enabled():
     return _flag("ANIWORLD_QUEUE_TITLE_LINK")
 
 
+def download_size_enabled():
+    """Loaded and projected size next to a running download's speed."""
+    return _flag("ANIWORLD_SHOW_DOWNLOAD_SIZE")
+
+
 def default_language():
     language = os.environ.get("ANIWORLD_LANGUAGE", "German Dub")
     return language if language in LANG_LABELS.values() else "German Dub"
@@ -488,6 +493,7 @@ def read_settings():
         "smooth_bandwidth": _flag("ANIWORLD_SMOOTH_BANDWIDTH"),
         "download_widget": download_widget_enabled(),
         "queue_title_link": queue_title_link_enabled(),
+        "show_download_size": download_size_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
         "enable_library": library_enabled(),
         "library_storage": library_storage_enabled(),
@@ -533,6 +539,7 @@ _BOOL_SETTINGS = {
     "smooth_bandwidth": "ANIWORLD_SMOOTH_BANDWIDTH",
     "download_widget": "ANIWORLD_DOWNLOAD_WIDGET",
     "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
+    "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
     "library_storage": "ANIWORLD_LIBRARY_STORAGE",
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
@@ -705,6 +712,10 @@ def _env_sections():
                 (
                     "ANIWORLD_QUEUE_TITLE_LINK",
                     _one_or_zero(queue_title_link_enabled()),
+                ),
+                (
+                    "ANIWORLD_SHOW_DOWNLOAD_SIZE",
+                    _one_or_zero(download_size_enabled()),
                 ),
             ],
         ),

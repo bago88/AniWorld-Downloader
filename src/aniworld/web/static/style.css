@@ -2813,6 +2813,12 @@ body[data-modal="open"] .download-widget {
   padding: 6px 6px 6px 14px;
 }
 
+/* with the download size the line gets too long for the card */
+.download-widget .progress-stats {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
 .download-widget.is-collapsed .download-widget-mini {
   display: inline;
 }

@@ -18,6 +18,7 @@ import ffmpeg
 import niquests
 
 from ...autodeps import DependencyManager
+from . import download_size
 from .numbering import EPISODE_URL_PREFIX
 
 try:
@@ -545,6 +546,7 @@ class _ProgressBoard:
     def __init__(self):
         self._slots = {}
         self._owners = {}
+        self._size_marks = {}
 
     @staticmethod
     def key():
@@ -554,11 +556,22 @@ class _ProgressBoard:
         key = self.key() if key is None else key
         slot = self._slots.setdefault(key, dict(_IDLE_PROGRESS))
         slot.update(fields)
+        if "total_bytes" in fields:
+            download_size.record_marks(
+                self._size_marks.setdefault(key, {}),
+                slot["percent"],
+                fields["total_bytes"],
+            )
         if not slot["active"]:
             del self._slots[key]
 
-    def get(self, name, default=None):
-        return self._slots.get(self.key(), {}).get(name, default)
+    def get(self, name, default=None, key=None):
+        key = self.key() if key is None else key
+        return self._slots.get(key, {}).get(name, default)
+
+    def take_size_marks(self):
+        """The projections this thread made since the last call."""
+        return self._size_marks.pop(self.key(), {})
 
     def assign(self, owner):
         self._owners[self.key()] = owner
@@ -584,13 +597,21 @@ def _merged(active):
     if len(active) == 1:
         return dict(active[0])
     rates = [_megabytes_per_second(slot["bandwidth"]) for slot in active]
-    return {
+    merged = {
         "percent": round(sum(slot["percent"] for slot in active), 1),
         "time": " | ".join(slot["time"] for slot in active if slot["time"]),
         "speed": " | ".join(slot["speed"] for slot in active if slot["speed"]),
         "bandwidth": f"{sum(rates):.1f} MB/s" if any(rates) else "",
         "active": True,
     }
+    sized = [slot for slot in active if slot.get("downloaded_bytes")]
+    if sized:
+        totals = [slot.get("total_bytes") or 0 for slot in sized]
+        merged["downloaded_bytes"] = sum(slot["downloaded_bytes"] for slot in sized)
+        # one slot without a total leaves the sum unknown
+        merged["total_bytes"] = sum(totals) if all(totals) else 0
+        merged["total_estimated"] = any(slot.get("total_estimated") for slot in sized)
+    return merged
 
 
 def _megabytes_per_second(text):
@@ -668,6 +689,28 @@ def get_ffmpeg_progress_by_queue_item():
     """Live progress per queue item, for when several items run at once."""
     with _ffmpeg_progress_lock:
         return _ffmpeg_progress.by_owner()
+
+
+def _forget_size_marks():
+    with _ffmpeg_progress_lock:
+        _ffmpeg_progress.take_size_marks()
+
+
+def _log_download_size(episode_path, provider_name, mode):
+    """One line per finished episode to judge how close the projections were."""
+    with _ffmpeg_progress_lock:
+        marks = _ffmpeg_progress.take_size_marks()
+    if not download_size.download_size_enabled() or not episode_path.exists():
+        return
+    logger.info(
+        download_size.size_log_line(
+            episode_path.name,
+            episode_path.stat().st_size,
+            marks,
+            provider_name,
+            mode,
+        )
+    )
 
 
 @contextmanager
@@ -886,6 +929,7 @@ def _run_ffmpeg_with_progress(
                 cur_speed_str = ""
                 cur_bitrate_str = ""
                 cur_bw_str = ""
+                cur_bytes = None
                 m = _RE_FRAME.search(line_str)
                 if m:
                     cur_frame = m.group(1)
@@ -908,7 +952,8 @@ def _run_ffmpeg_with_progress(
                     size_val = float(m.group(1))
                     size_unit = m.group(2).lower()
                     size_kb = size_val * (1024 if size_unit == "m" else 1)
-                    rate.add(size_kb * 1024)
+                    cur_bytes = round(size_kb * 1024)
+                    rate.add(cur_bytes)
                     cur_bw_str = rate.label()
 
                 # Compute percentage
@@ -916,6 +961,16 @@ def _run_ffmpeg_with_progress(
                 if total_duration > 0 and cur_time_str:
                     elapsed = _parse_ffmpeg_time(cur_time_str)
                     percent = min((elapsed / total_duration) * 100, 100.0)
+
+                size_fields = {}
+                if cur_bytes is not None:
+                    size_fields = {
+                        "downloaded_bytes": cur_bytes,
+                        "total_bytes": download_size.estimate_total(
+                            cur_bytes, percent / 100
+                        ),
+                        "total_estimated": True,
+                    }
 
                 # Update global progress for web UI
                 with _ffmpeg_progress_lock:
@@ -926,6 +981,7 @@ def _run_ffmpeg_with_progress(
                         speed=cur_speed_str,
                         bandwidth=cur_bw_str or prev_bw,
                         active=True,
+                        **size_fields,
                     )
 
                 if debug_mode:
@@ -1116,6 +1172,9 @@ def _download_direct_http(episode_path, stream_url, file_name):
                             speed="",
                             bandwidth=bw_str or prev_bw,
                             active=True,
+                            downloaded_bytes=downloaded,
+                            total_bytes=total,
+                            total_estimated=False,
                         )
 
                     if sys.stderr.isatty():
@@ -1406,10 +1465,13 @@ def _download_hls_manual(
     total = len(segments)
     ep = os.path.splitext(label)[0] if label else ""
     logger.debug(f"[DOWNLOADING] {ep} via manual HLS ({total} segments)")
+    written = 0
     try:
         with open(temp_ts, "wb") as out:
             for index, seg_url in enumerate(segments, start=1):
-                out.write(_fetch_hls_segment(session, seg_url, req_headers, seg_hosts))
+                segment = _fetch_hls_segment(session, seg_url, req_headers, seg_hosts)
+                out.write(segment)
+                written += len(segment)
                 if _force_cancel_requested():
                     raise DownloadCancelled("Download cancelled")
                 percent = round(index / total * 100, 1)
@@ -1420,6 +1482,11 @@ def _download_hls_manual(
                         speed="",
                         bandwidth="",
                         active=True,
+                        downloaded_bytes=written,
+                        total_bytes=download_size.estimate_total(
+                            written, index / total
+                        ),
+                        total_estimated=index < total,
                     )
     except Exception:
         try:
@@ -1604,6 +1671,7 @@ def _fetch_full_stream(
 
     A parallel download that fails gets one retry through the FFmpeg path with
     a freshly resolved stream URL. Every HLS download logs one "HLS done" line.
+    Returns the path that fetched the stream: "parallel", "manual" or "ffmpeg".
     """
     from .hls import HLSUnsupported
     from .parallel_hls import (
@@ -1653,7 +1721,7 @@ def _fetch_full_stream(
             _log_hls_done(
                 provider_name, "parallel", stats, time.monotonic() - started, fallback
             )
-            return
+            return "parallel"
 
     mode = _download_full_stream(
         stream_url,
@@ -1676,6 +1744,7 @@ def _fetch_full_stream(
             time.monotonic() - started,
             fallback,
         )
+    return mode or "ffmpeg"
 
 
 def download(self):
@@ -1719,6 +1788,7 @@ def _download(self, series_folder):
                 raise DownloadCancelled("Download cancelled")
             try:
                 _reset_provider_resolution_cache(self)
+                _forget_size_marks()
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
                 series_folder.hold()
                 check = downloaded(self._episode_path)
@@ -1844,8 +1914,9 @@ def _download(self, series_folder):
                             finally:
                                 cleanup_temp_files(temp_prefix)
 
+                    mode = "rendition"
                     if not rendition_done:
-                        _fetch_full_stream(
+                        mode = _fetch_full_stream(
                             self,
                             provider_name,
                             stream_url,
@@ -1879,6 +1950,7 @@ def _download(self, series_folder):
 
                     if temp_full.exists():
                         temp_full.unlink()
+                    _log_download_size(self._episode_path, provider_name, mode)
                     return
 
                 if need_audio:
@@ -1963,6 +2035,7 @@ def _download(self, series_folder):
                     if f.exists():
                         f.unlink()
 
+                _log_download_size(self._episode_path, provider_name, "split")
                 return
 
             except KeyboardInterrupt:

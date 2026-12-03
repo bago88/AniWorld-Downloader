@@ -24,6 +24,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["smooth_bandwidth"] is False
     assert settings["download_widget"] is False
     assert settings["queue_title_link"] is False
+    assert settings["show_download_size"] is False
     assert settings["enable_htv"] is False
     assert settings["enable_burningseries"] is False
     assert settings["enable_kinox"] is False
@@ -65,6 +66,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("smooth_bandwidth", "ANIWORLD_SMOOTH_BANDWIDTH"),
         ("download_widget", "ANIWORLD_DOWNLOAD_WIDGET"),
         ("queue_title_link", "ANIWORLD_QUEUE_TITLE_LINK"),
+        ("show_download_size", "ANIWORLD_SHOW_DOWNLOAD_SIZE"),
         ("enable_htv", "ANIWORLD_ENABLE_HTV"),
         ("enable_burningseries", "ANIWORLD_ENABLE_BURNINGSERIES"),
         ("enable_kinox", "ANIWORLD_ENABLE_KINOX"),
