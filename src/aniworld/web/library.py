@@ -8,6 +8,7 @@ a single title walks that one folder completely.
 
 import os
 import shutil
+import threading
 import time
 
 from ..config import VIDEO_EXTENSIONS
@@ -74,25 +75,30 @@ def list_locations():
 
 
 def list_titles(custom_path_id=None, lang_folder=None):
-    """Folder names inside one location. A single iterdir, no recursion."""
+    """Folder names inside one location. A single listing, no recursion."""
     base = _resolve_base(custom_path_id, lang_folder)
+    titles = [entry.name for entry in _title_entries(base, lang_folder)]
+    titles.sort(key=str.lower)
+    return titles
+
+
+def _title_entries(base, lang_folder):
+    """The title folders directly inside `base`, as `os.DirEntry` objects."""
     if not base.is_dir():
         return []
-
     skip = set(paths.ALL_LANG_FOLDERS) if not lang_folder else set()
     try:
-        entries = list(base.iterdir())
+        with os.scandir(base) as entries:
+            return [
+                entry
+                for entry in entries
+                if entry.name not in skip
+                and not entry.name.startswith(".")
+                and entry.is_dir()
+            ]
     except OSError as exc:
         logger.warning("Could not read %s: %s", base, exc)
         return []
-
-    titles = [
-        entry.name
-        for entry in entries
-        if entry.name not in skip and not entry.name.startswith(".") and entry.is_dir()
-    ]
-    titles.sort(key=str.lower)
-    return titles
 
 
 def _movie_files(target):
@@ -140,7 +146,13 @@ def _file_names(folder, max_depth):
 
 
 def classify_title(target):
-    """Whether a title folder has numbered seasons, movie files, or both.
+    """Whether a title folder has numbered seasons, movie files, or both."""
+    has_series, has_movies, _ = _classify(target)
+    return has_series, has_movies
+
+
+def _classify(target):
+    """(has_series, has_movies, files looked at) for one title folder.
 
     A folder-scoped walk (only this title, never the whole tree), used to
     sort a title into the "series" and/or "movies" groups in the library
@@ -151,14 +163,16 @@ def classify_title(target):
     """
     has_series = False
     has_movies = False
+    files = 0
     for name in _file_names(target, CLASSIFY_MAX_DEPTH):
+        files += 1
         if EPISODE_RE.search(name):
             has_series = True
         elif os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS:
             has_movies = True
         if has_series and has_movies:
             break
-    return has_series, has_movies
+    return has_series, has_movies, files
 
 
 def read_title(folder, custom_path_id=None, lang_folder=None):
@@ -282,6 +296,7 @@ def delete(folder, season=None, episode=None, custom_path_id=None, lang_folder=N
         raise LibraryError("Invalid folder name")
     if not target.is_dir():
         raise LibraryError("Nothing found to delete")
+    _forget_title(base, target.name)
 
     if season is None:
         try:
@@ -345,30 +360,144 @@ def _prune_empty(root):
         pass
 
 
+# Classifying every title walks the whole library, which takes many seconds
+# once a NAS has dropped its directory cache. The result is kept per location
+# and only the titles whose folder changed are looked at again: new or removed
+# titles change the location folder's mtime, and a finished download or a
+# delete marks the location as changed. A full scan now and then still picks
+# up what neither notices, such as a file copied into an existing season.
+FULL_SCAN_SECONDS = 6 * 3600
+
+
+class _LocationScan:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.titles = {}  # folder name -> (folder mtime, categories)
+        self.base_mtime = None
+        self.scanned_at = None
+        self.changed_by = None
+
+
+_scans = {}
+_scans_lock = threading.Lock()
+
+
+def mark_changed(path, reason):
+    """Have the next listing of every location at or below `path` look again."""
+    path = os.path.normcase(os.path.abspath(path))
+    with _scans_lock:
+        for key, scan in _scans.items():
+            if key == path or key.startswith(path.rstrip(os.sep) + os.sep):
+                scan.changed_by = reason
+
+
+def _forget_title(base, folder):
+    scan = _scan_for(base)
+    with scan.lock:
+        scan.titles.pop(folder, None)
+        scan.changed_by = "a delete"
+
+
+def clear_scan_cache():
+    with _scans_lock:
+        _scans.clear()
+
+
+def _scan_for(base):
+    key = os.path.normcase(os.path.abspath(base))
+    with _scans_lock:
+        return _scans.setdefault(key, _LocationScan())
+
+
+def _mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+def _rescan_reason(scan, base_mtime):
+    """Why the cached titles cannot be used as they are, or None when they can."""
+    if scan.scanned_at is None:
+        return "cache miss"
+    if time.monotonic() - scan.scanned_at >= FULL_SCAN_SECONDS:
+        return "expired"
+    if scan.changed_by:
+        return f"invalidated by {scan.changed_by}"
+    if base_mtime != scan.base_mtime:
+        return "invalidated by a changed folder list"
+    return None
+
+
+def _categories(target):
+    has_series, has_movies, files = _classify(target)
+    categories = [
+        c for c, flag in (("series", has_series), ("movies", has_movies)) if flag
+    ]
+    return categories or ["series"], files
+
+
+def _rescan(scan, base, lang_folder, full):
+    """Classify the titles of `base` again, all of them or only changed ones.
+
+    Returns (titles classified, files looked at).
+    """
+    titles = {}
+    classified = files = 0
+    for entry in _title_entries(base, lang_folder):
+        mtime = _mtime(entry.path)
+        cached = scan.titles.get(entry.name)
+        if not full and cached and mtime is not None and cached[0] == mtime:
+            titles[entry.name] = cached
+            continue
+        # A link may lead out of the library, it is not walked then
+        target = _safe_child(base, entry.name) if entry.is_symlink() else entry.path
+        categories, seen = _categories(target) if target else (["series"], 0)
+        titles[entry.name] = (mtime, categories)
+        classified += 1
+        files += seen
+    scan.titles = titles
+    return classified, files
+
+
+def _location_name(custom_path_id, lang_folder):
+    name = custom_path_labels().get(custom_path_id, "Default")
+    return f"{name}/{lang_folder}" if lang_folder else name
+
+
 def list_titles_with_meta(custom_path_id=None, lang_folder=None):
     """Titles plus which of "series"/"movies" each one belongs to.
 
     A title can be both (e.g. a series with a bonus film in the same
     folder), so this is a list of categories per title, not a single value.
     """
-    started = time.monotonic()
     base = _resolve_base(custom_path_id, lang_folder)
-    titles = list_titles(custom_path_id, lang_folder)
-
-    result = []
-    for folder in titles:
-        target = _safe_child(base, folder)
-        has_series, has_movies = classify_title(target) if target else (True, False)
-        categories = [
-            c for c, flag in (("series", has_series), ("movies", has_movies)) if flag
-        ]
-        if not categories:
-            categories = ["series"]
-        result.append({"folder": folder, "categories": categories})
-    logger.info(
-        "Library scan: %d titles in %.2f s", len(result), time.monotonic() - started
-    )
-    return result
+    scan = _scan_for(base)
+    with scan.lock:
+        base_mtime = _mtime(base)
+        reason = _rescan_reason(scan, base_mtime)
+        if reason:
+            started = time.monotonic()
+            full = reason in ("cache miss", "expired")
+            scan.changed_by = None
+            classified, files = _rescan(scan, base, lang_folder, full)
+            scan.base_mtime = base_mtime
+            if full:
+                scan.scanned_at = time.monotonic()
+            logger.info(
+                "Library scan %s: %d series, %d files in %.2f s (reason: %s%s)",
+                _location_name(custom_path_id, lang_folder),
+                len(scan.titles),
+                files,
+                time.monotonic() - started,
+                reason,
+                "" if full else f", {classified} re-read",
+            )
+        titles = sorted(scan.titles.items(), key=lambda item: item[0].lower())
+    return [
+        {"folder": folder, "categories": categories}
+        for folder, (_, categories) in titles
+    ]
 
 
 def custom_path_labels():

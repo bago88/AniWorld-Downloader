@@ -170,6 +170,19 @@ def test_a_finished_download_is_not_cancelled(queue_item, run_worker):
     assert db.cancel_flags(queue_id) == (False, False)
 
 
+def test_a_finished_download_marks_its_library_location_changed(
+    queue_item, run_worker, monkeypatch, downloads
+):
+    marked = []
+    monkeypatch.setattr(
+        worker.library, "mark_changed", lambda path, reason: marked.append(path)
+    )
+    queue_id = queue_item(episodes=["https://x/ep1"])
+    db.set_queue_status(queue_id, "running")
+    run_worker(queue_id)
+    assert marked == [downloads]
+
+
 # ---------------------------------------------------------------------------
 # Failures
 # ---------------------------------------------------------------------------
