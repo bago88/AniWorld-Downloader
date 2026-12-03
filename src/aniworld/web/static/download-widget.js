@@ -76,6 +76,10 @@
       );
     }
     if (others > 0) parts.push(t("widget.more", "+{n} more", { n: others }));
+    // only sent with the time estimate setting on
+    if (item.eta_seconds != null) {
+      parts.push(t("eta.left", "{time} left", { time: etaLabel(item.eta_seconds) }));
+    }
     return parts.join(" · ");
   }
 

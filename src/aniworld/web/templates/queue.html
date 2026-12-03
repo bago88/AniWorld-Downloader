@@ -8,6 +8,7 @@
     <h1 data-i18n="queue.title">Download Queue</h1>
     <button class="btn btn-ghost" id="clearCompletedBtn" data-i18n="queue.clear_finished">Clear finished</button>
   </div>
+  {% if queue_eta %}<p class="page-hint" id="queueEta" hidden></p>{% endif %}
 
   <div class="queue-controls">
     <div class="filter-chips" id="queueFilters">

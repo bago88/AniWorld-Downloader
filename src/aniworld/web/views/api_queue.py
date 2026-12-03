@@ -3,9 +3,13 @@
 from flask import Response, jsonify, request
 
 from ...logger import get_logger
-from .. import db, worker
+from .. import db, eta, worker
 from ..media import SELF_HOSTED_LANGUAGES, mangafire_format
-from ..settings_store import download_size_enabled, english_sub_disabled
+from ..settings_store import (
+    download_size_enabled,
+    english_sub_disabled,
+    queue_eta_enabled,
+)
 
 logger = get_logger(__name__)
 
@@ -110,7 +114,8 @@ def list_queue():
     """
     args = request.args
     if not any(arg in args for arg in _PAGE_ARGS):
-        return jsonify({"items": db.get_queue(), **_live_progress()})
+        items = db.get_queue()
+        return jsonify({"items": items, **_live_progress(), **_time_left(items)})
 
     status = args.get("status") or None
     if status and status not in _STATUS_FILTERS:
@@ -146,8 +151,28 @@ def list_queue():
             "offset": offset,
             "counts": counts,
             **_live_progress(),
+            **_time_left(items),
         }
     )
+
+
+def _time_left(items):
+    """Adds eta_seconds to the running items and queue_eta, with the setting on.
+
+    queue_eta covers every queued and running item, not just this page, and
+    is None until enough episodes have finished to tell.
+    """
+    if not queue_eta_enabled():
+        return {}
+    from ...models.common.common import get_ffmpeg_progress_by_queue_item
+
+    per_item, total = eta.queue_estimate(
+        get_ffmpeg_progress_by_queue_item(), worker._parallel_episodes()
+    )
+    for item in items:
+        if item["id"] in per_item:
+            item["eta_seconds"] = per_item[item["id"]]
+    return {"queue_eta": total}
 
 
 _SIZE_FIELDS = ("downloaded_bytes", "total_bytes", "total_estimated")

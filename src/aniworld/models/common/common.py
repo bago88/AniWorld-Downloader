@@ -557,6 +557,7 @@ class _ProgressBoard:
         self._size_marks = {}
         self._last_download = {}
         self._local_seconds = {}
+        self._transferred = set()
 
     @staticmethod
     def key():
@@ -568,6 +569,8 @@ class _ProgressBoard:
             self._last_download.pop(key, None)
         slot = self._slots.setdefault(key, dict(_IDLE_PROGRESS))
         slot.update(fields)
+        if slot["active"]:
+            self._transferred.add(key)
         if "total_bytes" in fields and not slot["phase"]:
             download_size.record_marks(
                 self._size_marks.setdefault(key, {}),
@@ -618,9 +621,18 @@ class _ProgressBoard:
 
     def assign(self, owner):
         self._owners[self.key()] = owner
+        self._transferred.discard(self.key())
 
     def release(self):
+        """Hand the thread back; returns whether it downloaded anything meanwhile.
+
+        An episode already on disk never starts a download, which keeps it out
+        of the time estimate.
+        """
         self._owners.pop(self.key(), None)
+        transferred = self.key() in self._transferred
+        self._transferred.discard(self.key())
+        return transferred
 
     def snapshot(self):
         return _merged(list(self._slots.values()))
@@ -772,16 +784,23 @@ def _log_download_size(episode_path, provider_name, mode):
     )
 
 
+class QueueItemRun:
+    """What the worker learns about one episode from progress_for_queue_item."""
+
+    transferred = False
+
+
 @contextmanager
 def progress_for_queue_item(queue_id):
     """Count this thread's download progress towards ``queue_id``."""
+    run = QueueItemRun()
     with _ffmpeg_progress_lock:
         _ffmpeg_progress.assign(queue_id)
     try:
-        yield
+        yield run
     finally:
         with _ffmpeg_progress_lock:
-            _ffmpeg_progress.release()
+            run.transferred = _ffmpeg_progress.release()
 
 
 def _parse_ffmpeg_time(time_str):

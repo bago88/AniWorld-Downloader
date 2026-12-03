@@ -223,6 +223,11 @@ def download_size_enabled():
     return _flag("ANIWORLD_SHOW_DOWNLOAD_SIZE")
 
 
+def queue_eta_enabled():
+    """Estimated time left for the running item and the whole queue."""
+    return _flag("ANIWORLD_QUEUE_ETA")
+
+
 def default_language():
     language = os.environ.get("ANIWORLD_LANGUAGE", "German Dub")
     return language if language in LANG_LABELS.values() else "German Dub"
@@ -500,6 +505,7 @@ def read_settings():
         "queue_title_link": queue_title_link_enabled(),
         "queue_move_ends": queue_move_ends_enabled(),
         "show_download_size": download_size_enabled(),
+        "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
         "enable_library": library_enabled(),
         "library_storage": library_storage_enabled(),
@@ -547,6 +553,7 @@ _BOOL_SETTINGS = {
     "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
     "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
+    "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
     "library_storage": "ANIWORLD_LIBRARY_STORAGE",
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
@@ -728,6 +735,7 @@ def _env_sections():
                     "ANIWORLD_SHOW_DOWNLOAD_SIZE",
                     _one_or_zero(download_size_enabled()),
                 ),
+                ("ANIWORLD_QUEUE_ETA", _one_or_zero(queue_eta_enabled())),
             ],
         ),
         (

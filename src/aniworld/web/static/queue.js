@@ -16,6 +16,7 @@
   const pagerLabel = document.getElementById("pagerLabel");
   const badge = document.getElementById("queueBadge");
   const clearBtn = document.getElementById("clearCompletedBtn");
+  const etaNode = document.getElementById("queueEta");
   const moveEnds = list.dataset.moveEnds === "1";
 
   const PAGE_SIZE = 25;
@@ -120,11 +121,17 @@
       current: Math.min((item.current_episode || 0) + 1, item.total_episodes),
       total: item.total_episodes
     });
+    // eta_seconds only comes with the time estimate setting on
+    const left =
+      item.eta_seconds != null
+        ? t("eta.left", "{time} left", { time: etaLabel(item.eta_seconds) })
+        : null;
     return [
       item.language,
       item.provider,
       ACTIVE.includes(item.status) ? counter : null,
-      durationLabel(item)
+      durationLabel(item),
+      left
     ]
       .filter(Boolean)
       .join(" | ");
@@ -398,6 +405,19 @@
     pager.querySelector('[data-page="next"]').disabled = state.page + 1 >= pages;
   }
 
+  // queue_eta is null until enough episodes finished, and absent with the setting off
+  function paintEta(estimate) {
+    if (!etaNode) return;
+    const show = Boolean(estimate && estimate.episodes > 0);
+    etaNode.hidden = !show;
+    if (!show) return;
+    const time = etaLabel(estimate.seconds);
+    etaNode.textContent =
+      estimate.episodes === 1
+        ? t("queue.eta_total_one", "Queue: {time}, 1 episode", { time })
+        : t("queue.eta_total", "Queue: {time}, {n} episodes", { time, n: estimate.episodes });
+  }
+
   /* ===== Loading ===== */
   function query() {
     const params = new URLSearchParams({
@@ -428,6 +448,7 @@
 
       render(data.items || [], data.ffmpeg_progress_by_item || {});
       paintControls(data.counts);
+      paintEta(data.queue_eta);
       busy = Boolean(data.counts && data.counts.active);
       loaded = true;
     } catch (error) {

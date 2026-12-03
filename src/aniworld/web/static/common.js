@@ -12,6 +12,13 @@ function seriesPageLink(seriesUrl) {
   return `${window.SERIES_LINK_BASE}?series=${encodeURIComponent(seriesUrl)}`;
 }
 
+// Estimated time left, "~12 min" or "~3 h 10 min", never less than a minute
+function etaLabel(seconds) {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  if (minutes < 60) return t("eta.minutes", "~{m} min", { m: minutes });
+  return t("eta.hours", "~{h} h {m} min", { h: Math.floor(minutes / 60), m: minutes % 60 });
+}
+
 // Search results arrive HTML-escaped from the sites, decode before re-escaping
 function decodeEntities(value) {
   const node = document.createElement("textarea");
