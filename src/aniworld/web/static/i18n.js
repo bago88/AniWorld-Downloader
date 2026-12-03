@@ -129,6 +129,9 @@
       "queue.secs": "{n}s",
       "queue.mins": "{n} Min.",
       "queue.hours": "{h} Std. {m} Min.",
+      "eta.left": "noch {time}",
+      "queue.eta_total": "Warteschlange: {time}, {n} Folgen",
+      "queue.eta_total_one": "Warteschlange: {time}, 1 Folge",
       "captcha.title": "Captcha lösen",
       "captcha.hint": "Klicke auf das Bild, um mit dem Browser zu interagieren.",
 
@@ -222,6 +225,9 @@
       "settings.show_download_size": "Download-Größe anzeigen",
       "settings.show_download_size_hint":
         "Zeigt, wie viel eines laufenden Downloads schon geladen ist und die erwartete Gesamtgröße, z. B. „312 MB / ~1.2 GB“. Die meisten Hoster nennen die Größe nicht, deshalb wird sie aus dem bisherigen Fortschritt geschätzt und mit ~ markiert.",
+      "settings.queue_eta": "Geschätzte Restzeit anzeigen",
+      "settings.queue_eta_hint":
+        "Schätzt, wie lange der laufende Download und die ganze Warteschlange noch brauchen, anhand der Dauer der letzten Folgen. Erscheint nach drei fertigen Folgen und ist mit ~ markiert.",
       "settings.enable_htv_hint": "Erwachsenen-Animation. Standardmäßig aus.",
       "settings.enable_hentaitv_hint":
         "Erwachsenen-Animation mit englischen Untertiteln. Standardmäßig aus.",

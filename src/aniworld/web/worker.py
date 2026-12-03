@@ -15,7 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from ..logger import get_logger
 from ..models.common.common import progress_for_queue_item
 from ..providers import normalize_url, resolve_provider
-from . import db, library, paths, storage, webhook
+from . import db, eta, library, paths, storage, webhook
 from .media import mangafire_format
 
 logger = get_logger(__name__)
@@ -120,6 +120,22 @@ def _after_item(status, finished):
         return finished
     webhook.queue_finished(finished)
     return 0
+
+
+def _eta_enabled():
+    # settings_store imports this module for the parallel episode limits
+    from .settings_store import queue_eta_enabled
+
+    return queue_eta_enabled()
+
+
+def _eta_item_started(item):
+    if _eta_enabled():
+        eta.item_started(item, _parallel_episodes())
+
+
+def _eta_item_finished(item, log=True):
+    eta.item_finished(item["id"], log=log and _eta_enabled())
 
 
 def _episode_request(entry):
@@ -282,11 +298,14 @@ def _download_entry(queue_id, progress, entry, item, selected_path, shared=None)
         provider, episode = _build_episode(url, extra, item, selected_path, shared)
         # Tells the captcha module to stream its browser into this queue item
         captcha._local.queue_id = queue_id
+        started = time.monotonic()
         try:
-            with progress_for_queue_item(queue_id):
+            with progress_for_queue_item(queue_id) as run:
                 episode.download()
         finally:
             captcha._local.queue_id = None
+        if run.transferred and _eta_enabled():
+            eta.record_episode(item["provider"], time.monotonic() - started)
     except Exception as exc:
         captcha._local.queue_id = None
         # A force cancel kills the download on purpose. Whatever it raised
@@ -365,6 +384,7 @@ def _process(item):
 
     if _refused_for_disk_space(item):
         return "failed"
+    _eta_item_started(item)
 
     for index, entry in enumerate(entries):
         errors.record(
@@ -408,6 +428,7 @@ class _Job:
         self.done = 0
         self.errors = _ItemErrors(item)
         self.cancelled = self.forced = False
+        _eta_item_started(item)
 
     def has_waiting(self):
         return not self.cancelled and self.started < len(self.entries)
@@ -569,6 +590,7 @@ def _mark_library_changed(item):
 def _finish_cancelled(item, done, forced, errors):
     queue_id = item["id"]
     _mark_library_changed(item)
+    _eta_item_finished(item, log=False)
     logger.info(
         "Download %s for queue item %s",
         "force cancelled" if forced else "cancelled",
@@ -596,6 +618,7 @@ def _finish(item, errors):
     # "completed" and its error list is what marks it as partly failed.
     status = "failed" if failed and failed == total else "completed"
     db.set_queue_status(queue_id, status)
+    _eta_item_finished(item)
     if status == "completed" and failed:
         logger.warning(
             "Queue item %s finished, %s of %s episodes failed",

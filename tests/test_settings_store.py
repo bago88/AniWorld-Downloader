@@ -26,6 +26,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["queue_title_link"] is False
     assert settings["queue_move_ends"] is False
     assert settings["show_download_size"] is False
+    assert settings["queue_eta"] is False
     assert settings["enable_htv"] is False
     assert settings["enable_burningseries"] is False
     assert settings["enable_kinox"] is False
@@ -69,6 +70,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("queue_title_link", "ANIWORLD_QUEUE_TITLE_LINK"),
         ("queue_move_ends", "ANIWORLD_QUEUE_MOVE_ENDS"),
         ("show_download_size", "ANIWORLD_SHOW_DOWNLOAD_SIZE"),
+        ("queue_eta", "ANIWORLD_QUEUE_ETA"),
         ("enable_htv", "ANIWORLD_ENABLE_HTV"),
         ("enable_burningseries", "ANIWORLD_ENABLE_BURNINGSERIES"),
         ("enable_kinox", "ANIWORLD_ENABLE_KINOX"),

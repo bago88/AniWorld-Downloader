@@ -155,6 +155,14 @@ _TABLES = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS episode_durations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        seconds REAL NOT NULL,
+        finished_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS autosync_exclusions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         series_url TEXT NOT NULL UNIQUE,
@@ -645,6 +653,42 @@ def _queue_counts(conn):
     counts["finished"] = counts["completed"] + counts["failed"] + counts["cancelled"]
     counts["all"] = counts["active"] + counts["finished"]
     return counts
+
+
+def active_queue_items():
+    """Queued and running rows, only the columns the time estimate needs."""
+    with session() as conn:
+        return _rows(
+            conn,
+            "SELECT id, provider, status, total_episodes, current_episode "
+            f"FROM download_queue WHERE status IN ('queued', 'running') {_QUEUE_ORDER}",
+        )
+
+
+# Enough history for the estimate, which only looks at the newest few.
+EPISODE_DURATIONS_KEPT = 200
+
+
+def record_episode_duration(provider, seconds):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO episode_durations (provider, seconds) VALUES (?, ?)",
+            (provider, seconds),
+        )
+        conn.execute(
+            "DELETE FROM episode_durations WHERE id NOT IN "
+            "(SELECT id FROM episode_durations ORDER BY id DESC LIMIT ?)",
+            (EPISODE_DURATIONS_KEPT,),
+        )
+
+
+def recent_episode_durations():
+    """(provider, seconds) of the downloaded episodes, newest first."""
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT provider, seconds FROM episode_durations ORDER BY id DESC"
+        ).fetchall()
+    return [(row["provider"], row["seconds"]) for row in rows]
 
 
 def is_series_queued_or_running(series_url):
