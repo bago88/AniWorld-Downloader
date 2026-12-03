@@ -352,10 +352,24 @@ def _publish_progress(**fields):
         module._ffmpeg_progress.update(**fields)
 
 
+# A separate audio track is fetched after the video track. Its share of the
+# progress bar, so the bar runs once from 0 to 100 % over both tracks instead of
+# starting over for the audio (a German dub is about a tenth of the bytes).
+AUDIO_SHARE = 0.1
+
+
+def track_spans(has_audio):
+    """(start, width) of the progress bar for the video track and the audio track."""
+    if not has_audio:
+        return (0.0, 1.0), None
+    return (0.0, 1.0 - AUDIO_SHARE), (1.0 - AUDIO_SHARE, AUDIO_SHARE)
+
+
 class _ProgressTracker:
-    def __init__(self, total_segments, label):
+    def __init__(self, total_segments, label, span=(0.0, 1.0)):
         self.total = total_segments
         self.label = label
+        self.start, self.width = span
         self.done = 0
         self.bytes_written = 0
         self._common = _common()
@@ -375,10 +389,17 @@ class _ProgressTracker:
         self._rate.add(self.bytes_written)
         self._bandwidth = self._rate.label() or self._bandwidth
 
-        fraction = self.done / self.total if self.total else 0.0
+        track_fraction = self.done / self.total if self.total else 0.0
+        fraction = self.start + self.width * track_fraction
         percent = round(fraction * 100, 1)
         counter = f"{self.done}/{self.total}"
-        estimate = download_size.estimate_total(self.bytes_written, fraction)
+        downloaded = self._earlier_bytes + self.bytes_written
+        finished = self.done >= self.total and fraction >= 0.999
+        estimate = (
+            downloaded
+            if finished
+            else download_size.estimate_total(downloaded, fraction)
+        )
 
         with self._common._ffmpeg_progress_lock:
             self._common._ffmpeg_progress.update(
@@ -388,9 +409,9 @@ class _ProgressTracker:
                 speed="",
                 bandwidth=self._bandwidth,
                 active=True,
-                downloaded_bytes=self._earlier_bytes + self.bytes_written,
-                total_bytes=self._earlier_bytes + estimate if estimate else 0,
-                total_estimated=self.done < self.total,
+                downloaded_bytes=downloaded,
+                total_bytes=estimate or 0,
+                total_estimated=not finished,
             )
 
         self._common._print_cli_progress(percent, counter, self._bandwidth, self.label)
@@ -557,9 +578,10 @@ def _download_hls_playlists(
     written = []
     try:
         _publish_progress(percent=0.0, time="", speed="", bandwidth="", active=True)
+        video_span, audio_span = track_spans(bool(audio_playlist))
 
         def _video_tracker(total):
-            return _ProgressTracker(total, label)
+            return _ProgressTracker(total, label, video_span)
 
         written.append(
             _download_playlist(
@@ -570,7 +592,9 @@ def _download_hls_playlists(
         if audio_playlist:
 
             def _audio_tracker(total):
-                return _ProgressTracker(total, f"{label} (audio)" if label else "audio")
+                return _ProgressTracker(
+                    total, f"{label} (audio)" if label else "audio", audio_span
+                )
 
             written.append(
                 _download_playlist(

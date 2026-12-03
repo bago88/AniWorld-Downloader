@@ -369,7 +369,8 @@ class _ParallelDownload:
         extension = ".mp4" if track.init_uri else ".ts"
         path = temp_prefix.with_suffix(f"{suffix}{extension}")
         label = self.label if track.kind == "video" else f"{self.label} (audio)"
-        tracker = hls._ProgressTracker(len(track.segments), label)
+        spans = hls.track_spans(len(self.tracks) > 1)
+        tracker = hls._ProgressTracker(len(track.segments), label, spans[position])
 
         with open(path, "wb") as out:
             if track.init_uri:

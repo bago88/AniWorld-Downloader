@@ -181,16 +181,50 @@ def test_the_segment_tracker_projects_from_segments_done(board):
 def test_the_audio_track_continues_the_video_track_count(board):
     from aniworld.models.common import hls
 
-    video = hls._ProgressTracker(2, "ep")
-    video.advance(1000)
-    video.advance(1000)
-    assert board.snapshot()["total_estimated"] is False
-
-    audio = hls._ProgressTracker(4, "ep (audio)")
-    audio.advance(100)
+    video_span, audio_span = hls.track_spans(has_audio=True)
+    video = hls._ProgressTracker(2, "ep", video_span)
+    video.advance(900)
+    video.advance(900)
     progress = board.snapshot()
-    assert progress["downloaded_bytes"] == 2100
-    assert progress["total_bytes"] == 2400
+    assert progress["percent"] == 90.0
+    assert progress["total_bytes"] == 2000
+    assert progress["total_estimated"] is True
+
+    audio = hls._ProgressTracker(4, "ep (audio)", audio_span)
+    audio.advance(50)
+    progress = board.snapshot()
+    assert progress["percent"] == 92.5
+    assert progress["downloaded_bytes"] == 1850
+
+    for _ in range(3):
+        audio.advance(50)
+    progress = board.snapshot()
+    assert progress["percent"] == 100.0
+    assert progress["total_bytes"] == 2000
+    assert progress["total_estimated"] is False
+
+
+def test_the_progress_never_starts_over_for_the_audio_track(board):
+    from aniworld.models.common import hls
+
+    video_span, audio_span = hls.track_spans(has_audio=True)
+    seen = []
+    video = hls._ProgressTracker(10, "ep", video_span)
+    for _ in range(10):
+        video.advance(1000)
+        seen.append(board.snapshot()["percent"])
+    audio = hls._ProgressTracker(10, "ep (audio)", audio_span)
+    for _ in range(10):
+        audio.advance(100)
+        seen.append(board.snapshot()["percent"])
+    assert seen == sorted(seen)
+    assert seen[-1] == 100.0
+
+
+def test_a_stream_without_separate_audio_uses_the_whole_bar():
+    from aniworld.models.common import hls
+
+    assert hls.track_spans(has_audio=False) == ((0.0, 1.0), None)
 
 
 # ---------------------------------------------------------------------------
