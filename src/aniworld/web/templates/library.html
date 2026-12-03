@@ -21,6 +21,13 @@
     <p class="hint" id="storageWaiting" data-i18n="library.storage_waiting" hidden>
       Sizes are measured again once the running downloads are done; the last known values are shown until then.
     </p>
+    <div class="storage-footer">
+      <span class="hint" id="storageMeasured" hidden></span>
+      <button type="button" class="btn btn-ghost" id="storageRefresh">
+        <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+        <span data-storage-refresh-label data-i18n="library.storage_refresh">Measure again</span>
+      </button>
+    </div>
   </details>
   {% endif %}
   <p class="page-hint" data-i18n="library.hint">

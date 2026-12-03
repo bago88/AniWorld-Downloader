@@ -547,3 +547,71 @@ def test_the_setting_reaches_the_env_export(monkeypatch):
     assert "ANIWORLD_LIBRARY_STORAGE=0" in settings_store.export_env()
     monkeypatch.setenv("ANIWORLD_LIBRARY_STORAGE", "1")
     assert "ANIWORLD_LIBRARY_STORAGE=1" in settings_store.export_env()
+
+
+# ---------------------------------------------------------------------------
+# Refresh button
+# ---------------------------------------------------------------------------
+def test_a_refresh_is_accepted_once_a_minute(
+    client, storage_on, fake_disks, gated_walk, monkeypatch, caplog
+):
+    gate, calls = gated_walk
+    gate.set()
+    measured(client)
+    caplog.set_level("INFO", logger=storage.logger.name)
+
+    first = client.get("/api/storage?refresh=1").get_json()
+    storage.wait_for_sizes()
+    second = client.get("/api/storage?refresh=1").get_json()
+    storage.wait_for_sizes()
+
+    assert first["refresh_accepted"] is True
+    assert "refresh_retry_seconds" not in first
+    assert second["refresh_accepted"] is False
+    assert 0 < second["refresh_retry_seconds"] <= storage.REFRESH_MIN_SECONDS
+    assert len(calls) == 2, "the refused refresh walks nothing"
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages.count("Storage refresh requested") == 1
+
+    monkeypatch.setattr(storage, "REFRESH_MIN_SECONDS", 0)
+    assert client.get("/api/storage?refresh=1").get_json()["refresh_accepted"]
+
+
+def test_a_plain_request_says_nothing_about_refreshing(client, storage_on, fake_disks):
+    data = client.get("/api/storage").get_json()
+    assert "refresh_accepted" not in data
+
+
+def test_the_time_of_the_last_measurement_is_sent(
+    client, storage_on, fake_disks, gated_walk
+):
+    gate, _ = gated_walk
+    assert client.get("/api/storage").get_json()["measured_at"] is None
+
+    before = time.time()
+    gate.set()
+    data = measured(client)
+    assert before - 1 <= data["measured_at"] <= time.time() + 1
+    assert "size_key" not in data["disks"][0]["locations"][0]
+
+
+def test_a_refresh_keeps_the_last_time_until_it_is_measured(
+    client, storage_on, fake_disks, gated_walk
+):
+    gate, _ = gated_walk
+    gate.set()
+    first = measured(client)["measured_at"]
+    gate.clear()
+
+    pending = client.get("/api/storage?refresh=1").get_json()
+    assert pending["disks"][0]["locations"][0]["size_pending"] is True
+    assert pending["measured_at"] == first
+    gate.set()
+    storage.wait_for_sizes()
+
+
+def test_the_card_has_its_own_refresh_button(client, monkeypatch):
+    monkeypatch.setenv("ANIWORLD_LIBRARY_STORAGE", "1")
+    html = client.get("/library").get_data(as_text=True)
+    assert 'id="storageRefresh"' in html
+    assert 'id="storageMeasured"' in html

@@ -159,6 +159,10 @@
       "library.storage_waiting":
         "Größen werden nach den laufenden Downloads neu berechnet, bis dahin gilt der letzte Stand.",
       "library.storage_failed": "Speicherplatz konnte nicht gelesen werden.",
+      "library.storage_refresh": "Aktualisieren",
+      "library.storage_measuring": "misst…",
+      "library.storage_measured": "Stand: {time}",
+      "library.storage_too_soon": "Gerade erst gemessen, in {n} s wieder möglich.",
 
       "settings.title": "Einstellungen",
       "settings.persist_notice":

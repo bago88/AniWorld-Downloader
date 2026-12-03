@@ -10,6 +10,8 @@
   const unavailableHint = document.getElementById("storageUnavailable");
   const waitingHint = document.getElementById("storageWaiting");
   const refreshBtn = document.getElementById("libraryRefresh");
+  const measureBtn = document.getElementById("storageRefresh");
+  const measuredHint = document.getElementById("storageMeasured");
   if (!card) return;
 
   const OPEN_KEY = "libraryStorageOpen";
@@ -201,7 +203,35 @@
     return disks.some((disk) => disk.locations.some((location) => location.size_pending));
   }
 
-  async function load(refresh = false) {
+  // "Stand: 21:47", with the date once it is not from today
+  function measuredText(unixSeconds) {
+    const when = new Date(unixSeconds * 1000);
+    const sameDay = when.toDateString() === new Date().toDateString();
+    const time = sameDay
+      ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : when.toLocaleString([], {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+    return t("library.storage_measured", "As of {time}", { time });
+  }
+
+  function paintMeasuring(data) {
+    if (!measureBtn) return;
+    const measuring = stillMeasuring(lastDisks) && !data.sizes_waiting_for_downloads;
+    measureBtn.disabled = measuring;
+    measureBtn.querySelector("i").classList.toggle("fa-spin", measuring);
+    measureBtn.querySelector("[data-storage-refresh-label]").textContent = measuring
+      ? t("library.storage_measuring", "measuring…")
+      : t("library.storage_refresh", "Measure again");
+    measuredHint.hidden = !data.measured_at;
+    if (data.measured_at) measuredHint.textContent = measuredText(data.measured_at);
+  }
+
+  // `fromButton` says a refused refresh was asked for by hand and needs an answer
+  async function load(refresh = false, fromButton = false) {
     clearTimeout(pollTimer);
     let data;
     try {
@@ -210,20 +240,29 @@
       compactText.textContent = t("library.storage_failed", "Could not read the disk space.");
       return;
     }
+    if (fromButton && data.refresh_accepted === false) {
+      showToast(
+        t("library.storage_too_soon", "Measured just now, possible again in {n} s.", {
+          n: data.refresh_retry_seconds
+        })
+      );
+    }
     lastDisks = data.disks || [];
     renderCompact(lastDisks);
     container.innerHTML = lastDisks.map(renderDisk).join("");
     renderUnavailable(data.unavailable || []);
     annotateTree();
     waitingHint.hidden = !data.sizes_waiting_for_downloads;
+    paintMeasuring(data);
 
     // Downloads can run for hours, so wait for them slowly and without a limit
     if (data.sizes_waiting_for_downloads) {
       polls = 0;
       pollTimer = setTimeout(load, WAITING_POLL_MS);
-    } else if (stillMeasuring(lastDisks) && polls < MAX_POLLS) {
+    } else if (stillMeasuring(lastDisks)) {
+      // a long walk is followed slowly, so the button does not stay stuck on "measuring"
       polls += 1;
-      pollTimer = setTimeout(load, POLL_MS);
+      pollTimer = setTimeout(load, polls <= MAX_POLLS ? POLL_MS : WAITING_POLL_MS);
     }
   }
 
@@ -234,6 +273,12 @@
     refreshBtn.addEventListener("click", () => {
       polls = 0;
       load(true);
+    });
+  }
+  if (measureBtn) {
+    measureBtn.addEventListener("click", () => {
+      polls = 0;
+      load(true, true);
     });
   }
   load();

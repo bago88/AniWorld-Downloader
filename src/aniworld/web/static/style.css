@@ -2584,6 +2584,19 @@ details.advanced summary:hover {
   margin-top: 10px;
 }
 
+.storage-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.storage-footer .hint {
+  margin-top: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .library-size {
   font-size: 0.75rem;
   color: var(--text-dim);

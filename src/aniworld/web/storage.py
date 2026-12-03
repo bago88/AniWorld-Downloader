@@ -29,6 +29,8 @@ logger = get_logger(__name__)
 
 CACHE_SECONDS = 10
 SIZE_CACHE_SECONDS = 30 * 60
+# A forced new measurement walks every folder, so it is granted this rarely
+REFRESH_MIN_SECONDS = 60
 
 # How often a postponed walk looks again whether the downloads are done, and
 # how often a running walk checks whether one has started
@@ -51,6 +53,9 @@ _cache = {"key": None, "at": 0.0, "value": None}
 
 _sizes_lock = threading.Lock()
 _sizes = {}
+# Wall clock time of each size, kept when a refresh marks the size outdated
+_measured_at = {}
+_last_refresh = None
 _size_queue = []
 _walker = None
 _walker_waiting = False
@@ -149,10 +154,18 @@ def summary(refresh=False):
     """Every download disk with its usage and the share each location takes.
 
     `refresh` re-reads the disks and measures every folder again; until that
-    is done the last known sizes come back marked as pending.
+    is done the last known sizes come back marked as pending. A refresh within
+    a minute of the last one is turned down, which `refresh_accepted` says.
     """
+    result = {}
     if refresh:
-        _expire()
+        wait = refresh_wait_seconds()
+        result["refresh_accepted"] = wait == 0
+        if wait:
+            result["refresh_retry_seconds"] = wait
+        else:
+            logger.info("Storage refresh requested")
+            _expire()
     collected = _cached_disks()
     disks = [
         {**disk, "locations": [dict(location) for location in disk["locations"]]}
@@ -163,7 +176,38 @@ def summary(refresh=False):
         **collected,
         "disks": disks,
         "sizes_waiting_for_downloads": sizes_waiting(),
+        "measured_at": _oldest_measurement(disks),
+        **result,
     }
+
+
+def refresh_wait_seconds():
+    """0 and the refresh counts as done now, or the seconds until one is allowed."""
+    global _last_refresh
+    now = time.monotonic()
+    with _sizes_lock:
+        if _last_refresh is not None:
+            left = REFRESH_MIN_SECONDS - (now - _last_refresh)
+            if left > 0:
+                return max(1, round(left))
+        _last_refresh = now
+    return 0
+
+
+def _oldest_measurement(disks):
+    """Unix time of the oldest size on the card, or None before the first one.
+
+    That is how current the card is as a whole.
+    """
+    keys = [
+        location.get("size_key") for disk in disks for location in disk["locations"]
+    ]
+    with _sizes_lock:
+        times = [_measured_at[key] for key in keys if key in _measured_at]
+    for disk in disks:
+        for location in disk["locations"]:
+            location.pop("size_key", None)
+    return round(min(times)) if times else None
 
 
 def _expire():
@@ -175,10 +219,13 @@ def _expire():
 
 
 def clear_cache():
+    global _last_refresh
     with _cache_lock:
         _cache.update(key=None, at=0.0, value=None)
     with _sizes_lock:
         _sizes.clear()
+        _measured_at.clear()
+        _last_refresh = None
 
 
 def free_bytes(path):
@@ -216,6 +263,8 @@ def _add_sizes(disks):
             location_size(root, nested) if location["exists"] else (0, False)
         )
         location.update(size=size, size_pending=pending, share=None)
+        if location["exists"]:
+            location["size_key"] = _size_key(root, nested)
 
     for disk in disks:
         distinct = {}
@@ -237,7 +286,7 @@ def location_size(root, nested=()):
     A missing or outdated size is queued for the background walker; until that
     is done the last known size, if any, comes back with pending set.
     """
-    key = (str(root), tuple(nested))
+    key = _size_key(root, nested)
     with _sizes_lock:
         cached = _sizes.get(key)
         if cached and time.monotonic() - cached[1] < SIZE_CACHE_SECONDS:
@@ -246,6 +295,10 @@ def location_size(root, nested=()):
             _size_queue.append(key)
         _start_walker()
         return (cached[0] if cached else None), True
+
+
+def _size_key(root, nested):
+    return str(root), tuple(nested)
 
 
 def _start_walker():
@@ -353,6 +406,8 @@ def _walk_queue():
 
         with _sizes_lock:
             _sizes[key] = (size, time.monotonic())
+            if size is not None:
+                _measured_at[key] = time.time()
             if key in _size_queue:
                 _size_queue.remove(key)
 
