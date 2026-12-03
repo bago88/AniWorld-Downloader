@@ -203,3 +203,20 @@ def test_queue_title_link_toggle_survives_the_settings_api(client):
 
     client.put("/api/settings", json={"queue_title_link": False})
     assert _link_base(client.get("/queue").get_data(as_text=True)) is None
+
+
+def test_queue_move_end_buttons_are_off_by_default(client):
+    assert "data-move-ends" not in client.get("/queue").get_data(as_text=True)
+
+
+def test_queue_move_end_toggle_survives_the_settings_api(client):
+    assert (
+        client.put("/api/settings", json={"queue_move_ends": True}).status_code == 200
+    )
+    assert client.get("/api/settings").get_json()["queue_move_ends"] is True
+    assert 'data-move-ends="1"' in client.get("/queue").get_data(as_text=True)
+    exported = client.get("/api/settings/env").get_data(as_text=True)
+    assert "ANIWORLD_QUEUE_MOVE_ENDS=1" in exported
+
+    client.put("/api/settings", json={"queue_move_ends": False})
+    assert "data-move-ends" not in client.get("/queue").get_data(as_text=True)

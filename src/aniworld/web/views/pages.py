@@ -128,7 +128,9 @@ def series_link_target(raw):
 
 @bp.route("/queue")
 def queue():
-    return render_template("queue.html")
+    return render_template(
+        "queue.html", move_ends=settings_store.queue_move_ends_enabled()
+    )
 
 
 @bp.route("/library")

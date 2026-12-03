@@ -45,7 +45,7 @@
     </div>
   </div>
 
-  <div id="queueList" class="queue-list"></div>
+  <div id="queueList" class="queue-list"{% if move_ends %} data-move-ends="1"{% endif %}></div>
 
   <div class="pager" id="queuePager" hidden>
     <button type="button" class="btn btn-secondary" data-page="prev" data-i18n="queue.previous">Previous</button>

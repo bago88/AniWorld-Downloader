@@ -213,6 +213,11 @@ def queue_title_link_enabled():
     return _flag("ANIWORLD_QUEUE_TITLE_LINK")
 
 
+def queue_move_ends_enabled():
+    """Queued items get buttons that move them straight to the top or bottom."""
+    return _flag("ANIWORLD_QUEUE_MOVE_ENDS")
+
+
 def download_size_enabled():
     """Loaded and projected size next to a running download's speed."""
     return _flag("ANIWORLD_SHOW_DOWNLOAD_SIZE")
@@ -493,6 +498,7 @@ def read_settings():
         "smooth_bandwidth": _flag("ANIWORLD_SMOOTH_BANDWIDTH"),
         "download_widget": download_widget_enabled(),
         "queue_title_link": queue_title_link_enabled(),
+        "queue_move_ends": queue_move_ends_enabled(),
         "show_download_size": download_size_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
         "enable_library": library_enabled(),
@@ -539,6 +545,7 @@ _BOOL_SETTINGS = {
     "smooth_bandwidth": "ANIWORLD_SMOOTH_BANDWIDTH",
     "download_widget": "ANIWORLD_DOWNLOAD_WIDGET",
     "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
+    "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
     "library_storage": "ANIWORLD_LIBRARY_STORAGE",
@@ -712,6 +719,10 @@ def _env_sections():
                 (
                     "ANIWORLD_QUEUE_TITLE_LINK",
                     _one_or_zero(queue_title_link_enabled()),
+                ),
+                (
+                    "ANIWORLD_QUEUE_MOVE_ENDS",
+                    _one_or_zero(queue_move_ends_enabled()),
                 ),
                 (
                     "ANIWORLD_SHOW_DOWNLOAD_SIZE",

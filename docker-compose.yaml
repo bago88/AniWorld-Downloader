@@ -33,6 +33,7 @@ services:
     #   ANIWORLD_SHOW_ALL_LANGUAGES: "0"
     #   ANIWORLD_DOWNLOAD_WIDGET: "0"  # Floating download progress card
     #   ANIWORLD_QUEUE_TITLE_LINK: "0"  # Queue titles open their series
+    #   ANIWORLD_QUEUE_MOVE_ENDS: "0"  # Queue buttons to move an item to the top/bottom
 
     #   # Web UI sites
     #   ANIWORLD_ENABLE_ANIWORLD: "1"

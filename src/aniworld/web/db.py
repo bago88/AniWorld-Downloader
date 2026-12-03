@@ -501,9 +501,12 @@ def add_to_queue(
             ),
         )
         queue_id = cur.lastrowid
-        # position starts as the row id so new items land at the back
+        # new items land at the back, also behind one moved to the bottom
         conn.execute(
-            "UPDATE download_queue SET position = ? WHERE id = ?", (queue_id, queue_id)
+            "UPDATE download_queue SET position = MAX(id, COALESCE("
+            "(SELECT MAX(position) FROM download_queue WHERE id != ?), 0) + 1) "
+            "WHERE id = ?",
+            (queue_id, queue_id),
         )
         return queue_id
 
@@ -872,10 +875,17 @@ def remove_from_queue(queue_id):
     return True, None
 
 
+_MOVE_DIRECTIONS = ("up", "down", "top", "bottom")
+
+
 def move_queue_item(queue_id, direction):
-    """Swap a queued item with its neighbour so users can reorder the queue."""
-    if direction not in ("up", "down"):
-        return False, "direction must be 'up' or 'down'"
+    """Reorder a queued item: one step up or down, or to the top or bottom.
+
+    Only the waiting items are ordered against each other; running and finished
+    ones keep their positions.
+    """
+    if direction not in _MOVE_DIRECTIONS:
+        return False, "direction must be 'up', 'down', 'top' or 'bottom'"
     with session() as conn:
         item = _row(
             conn,
@@ -886,6 +896,9 @@ def move_queue_item(queue_id, direction):
             return False, "Item not found"
         if item["status"] != "queued":
             return False, "Only queued items can be moved"
+
+        if direction in ("top", "bottom"):
+            return _move_queue_item_to_end(conn, item, direction)
 
         comparison, order = ("<", "DESC") if direction == "up" else (">", "ASC")
         neighbour = _row(
@@ -905,6 +918,25 @@ def move_queue_item(queue_id, direction):
             "UPDATE download_queue SET position = ? WHERE id = ?",
             (item["position"], neighbour["id"]),
         )
+    return True, None
+
+
+def _move_queue_item_to_end(conn, item, end):
+    """Put the item before or behind every other waiting one."""
+    to_top = end == "top"
+    edge = _row(
+        conn,
+        f"SELECT {'MIN' if to_top else 'MAX'}(position) AS position "
+        "FROM download_queue WHERE status = 'queued' AND id != ?",
+        (item["id"],),
+    )["position"]
+    if edge is None or (item["position"] < edge if to_top else item["position"] > edge):
+        return False, "Already at the end of the queue"
+    target = edge - 1 if to_top else edge + 1
+    conn.execute(
+        "UPDATE download_queue SET position = ? WHERE id = ?", (target, item["id"])
+    )
+    logger.info("Queue item %s moved to %s", item["id"], end)
     return True, None
 
 

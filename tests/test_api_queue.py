@@ -402,6 +402,92 @@ def test_moving_without_a_direction_is_refused(client, queue_item):
     assert client.post(f"/api/queue/{queue_item()}/move", json={}).status_code == 400
 
 
+def test_moving_in_an_unknown_direction_is_refused(client, queue_item):
+    response = client.post(
+        f"/api/queue/{queue_item()}/move", json={"direction": "sideways"}
+    )
+    assert response.status_code == 400
+
+
+def _waiting_titles():
+    return [i["title"] for i in db.get_queue() if i["status"] == "queued"]
+
+
+@pytest.fixture
+def busy_queue(queue_item):
+    """A running item in front of four waiting ones."""
+    running = queue_item("Running")
+    db.set_queue_status(running, "running")
+    return {title: queue_item(title) for title in "ABCD"} | {"Running": running}
+
+
+@pytest.mark.parametrize(
+    "title,direction,expected",
+    [
+        ("C", "top", ["C", "A", "B", "D"]),
+        ("D", "top", ["D", "A", "B", "C"]),
+        ("B", "bottom", ["A", "C", "D", "B"]),
+        ("A", "bottom", ["B", "C", "D", "A"]),
+    ],
+)
+def test_move_to_an_end_keeps_the_others_in_order(
+    client, busy_queue, title, direction, expected
+):
+    running_position = db.get_queue_item(busy_queue["Running"])["position"]
+    response = client.post(
+        f"/api/queue/{busy_queue[title]}/move", json={"direction": direction}
+    )
+    assert response.status_code == 200
+    assert _waiting_titles() == expected
+    assert db.get_queue()[0]["title"] == "Running"
+    running = db.get_queue_item(busy_queue["Running"])
+    assert running["status"] == "running"
+    assert running["position"] == running_position
+
+
+@pytest.mark.parametrize("title,direction", [("A", "top"), ("D", "bottom")])
+def test_move_to_the_end_it_is_already_at_is_refused(
+    client, busy_queue, title, direction
+):
+    response = client.post(
+        f"/api/queue/{busy_queue[title]}/move", json={"direction": direction}
+    )
+    assert response.status_code == 400
+    assert _waiting_titles() == ["A", "B", "C", "D"]
+
+
+def test_the_running_item_cannot_be_moved_to_an_end(client, busy_queue):
+    response = client.post(
+        f"/api/queue/{busy_queue['Running']}/move", json={"direction": "bottom"}
+    )
+    assert response.status_code == 400
+
+
+def test_moves_to_both_ends_add_up(client, busy_queue):
+    for title, direction in [("D", "top"), ("A", "bottom"), ("C", "top"), ("D", "up")]:
+        client.post(
+            f"/api/queue/{busy_queue[title]}/move", json={"direction": direction}
+        )
+    assert _waiting_titles() == ["D", "C", "B", "A"]
+
+
+def test_a_new_item_lands_behind_one_moved_to_the_bottom(
+    client, busy_queue, queue_item
+):
+    client.post(f"/api/queue/{busy_queue['A']}/move", json={"direction": "bottom"})
+    queue_item("E")
+    assert _waiting_titles() == ["B", "C", "D", "A", "E"]
+
+
+def test_moving_to_an_end_is_logged(client, busy_queue, monkeypatch):
+    lines = []
+    monkeypatch.setattr(
+        db.logger, "info", lambda message, *args: lines.append(message % args)
+    )
+    client.post(f"/api/queue/{busy_queue['C']}/move", json={"direction": "top"})
+    assert lines == [f"Queue item {busy_queue['C']} moved to top"]
+
+
 def test_clear_completed(client, queue_item):
     keep = queue_item("keep")
     done = queue_item("done")

@@ -120,6 +120,10 @@
       "widget.collapse": "Einklappen",
       "widget.expand": "Ausklappen",
       "queue.force_cancel": "Sofort abbrechen",
+      "queue.move_up": "Nach oben",
+      "queue.move_down": "Nach unten",
+      "queue.move_top": "Ganz nach oben",
+      "queue.move_bottom": "Ganz nach unten",
       "queue.took": "hat {time} gedauert",
       "queue.active_for": "läuft seit {time}",
       "queue.secs": "{n}s",
@@ -212,6 +216,9 @@
       "settings.queue_title_link": "Titel in der Warteschlange mit ihrer Serie verlinken",
       "settings.queue_title_link_hint":
         "Ein Klick auf einen Titel in der Warteschlange oder in der Download-Karte öffnet die Serie wieder auf der Startseite.",
+      "settings.queue_move_ends": "Einträge in der Warteschlange ganz nach oben oder unten schieben",
+      "settings.queue_move_ends_hint":
+        "Wartende Einträge bekommen neben den Pfeilen zwei weitere Knöpfe, die sie an die erste oder letzte Stelle setzen.",
       "settings.show_download_size": "Download-Größe anzeigen",
       "settings.show_download_size_hint":
         "Zeigt, wie viel eines laufenden Downloads schon geladen ist und die erwartete Gesamtgröße, z. B. „312 MB / ~1.2 GB“. Die meisten Hoster nennen die Größe nicht, deshalb wird sie aus dem bisherigen Fortschritt geschätzt und mit ~ markiert.",

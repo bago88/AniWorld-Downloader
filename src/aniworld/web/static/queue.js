@@ -16,6 +16,7 @@
   const pagerLabel = document.getElementById("pagerLabel");
   const badge = document.getElementById("queueBadge");
   const clearBtn = document.getElementById("clearCompletedBtn");
+  const moveEnds = list.dataset.moveEnds === "1";
 
   const PAGE_SIZE = 25;
   // Fast only while something is queued or running; an idle queue barely changes.
@@ -184,13 +185,20 @@
     return state.sort === "smart" && !state.status && !state.q;
   }
 
+  function moveButton(item, direction, fallback, symbol) {
+    const label = t(`queue.move_${direction}`, fallback);
+    return `<button class="icon-btn" data-action="move" data-direction="${direction}" data-id="${item.id}" title="${label}" aria-label="${label}">${symbol}</button>`;
+  }
+
   function renderActions(item) {
     const buttons = [];
     if (item.status === "queued" && reorderable()) {
+      if (moveEnds) buttons.push(moveButton(item, "top", "Move to top", "&#10514;"));
       buttons.push(
-        `<button class="icon-btn" data-action="move" data-direction="up" data-id="${item.id}" title="Up">&uarr;</button>`,
-        `<button class="icon-btn" data-action="move" data-direction="down" data-id="${item.id}" title="Down">&darr;</button>`
+        moveButton(item, "up", "Up", "&uarr;"),
+        moveButton(item, "down", "Down", "&darr;")
       );
+      if (moveEnds) buttons.push(moveButton(item, "bottom", "Move to bottom", "&#10515;"));
     }
     if (ACTIVE.includes(item.status)) {
       const stopping = isStopping(item);
