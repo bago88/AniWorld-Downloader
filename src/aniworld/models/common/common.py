@@ -1677,13 +1677,15 @@ def _fresh_stream_url(self):
     return self.stream_url
 
 
-def _log_hls_done(provider_name, mode, stats, seconds, fallback):
+def _log_hls_done(provider_name, mode, stats, seconds, fallback, join_seconds=None):
+    """seconds and mb_s cover the download alone, a local join is logged as join_s."""
     rate = stats.bytes / seconds / 1_000_000 if seconds > 0 else 0.0
+    join = "" if join_seconds is None else f" join_s={join_seconds:.1f}"
     logger.info(
         f"HLS done: provider={provider_name} mode={mode} threads={stats.threads} "
         f"segments={stats.segments} bytes={stats.bytes} seconds={seconds:.1f} "
         f"mb_s={rate:.2f} resolves={stats.resolves} "
-        f"segment_retries={stats.segment_retries} fallback={fallback}"
+        f"segment_retries={stats.segment_retries} fallback={fallback}{join}"
     )
 
 
@@ -1710,6 +1712,7 @@ def _download_full_stream_parallel(
         label=ep_label,
         resolve_stream_url=lambda: _fresh_stream_url(self),
     )
+    join_started = time.monotonic()
     try:
         video = ffmpeg.input(str(paths[0]))
         inputs = (
@@ -1730,6 +1733,7 @@ def _download_full_stream_parallel(
         )
     finally:
         cleanup_temp_files(temp_prefix)
+    stats.join_seconds = time.monotonic() - join_started
     return stats
 
 
@@ -1797,7 +1801,12 @@ def _fetch_full_stream(
         else:
             provider_pause.record_success(provider_name)
             _log_hls_done(
-                provider_name, "parallel", stats, time.monotonic() - started, fallback
+                provider_name,
+                "parallel",
+                stats,
+                time.monotonic() - started - stats.join_seconds,
+                fallback,
+                join_seconds=stats.join_seconds,
             )
             return "parallel"
 

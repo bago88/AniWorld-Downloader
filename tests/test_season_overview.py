@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from aniworld.config import GLOBAL_SESSION
 from aniworld.models import AniworldEpisode, SerienstreamEpisode
 from aniworld.web import media
 from aniworld.web.views import api_media
@@ -155,3 +156,49 @@ def test_each_season_lists_the_languages_its_episodes_have(client, serve, on_dis
         ["German Dub"],
         ["English Sub", "German Sub"],
     ]
+
+
+def _rows(season, count):
+    return "".join(
+        f"<tr onclick=\"window.location='/anime/example/staffel-{season}/episode-{n}'\">"
+        f'<strong class="episode-title-ger">Folge {n}</strong></tr>'
+        for n in range(1, count + 1)
+    )
+
+
+def test_a_series_overview_fetches_each_page_once(client, monkeypatch, on_disk):
+    """The series page already lists its current season, so that one is not fetched again."""
+    nav = """
+        <nav id="season-nav">
+          <a href="/anime/example/staffel-0" class="nav-link">Filme</a>
+          <a href="/anime/example/staffel-1" class="nav-link is-current"
+             aria-current="page">1</a>
+          <a href="/anime/example/staffel-2" class="nav-link">2</a>
+        </nav>
+    """
+    base = "https://aniworld.to/anime/example"
+    pages = {
+        base: '<h1 class="series-hero__title">Example</h1>' + nav + _rows(1, 3),
+        f"{base}/staffel-0": nav + _rows(0, 1),
+        f"{base}/staffel-1": nav + _rows(1, 3),
+        f"{base}/staffel-2": nav + _rows(2, 2),
+    }
+    fetched = []
+
+    def get(url, **kwargs):
+        fetched.append(url)
+        return SimpleNamespace(
+            text=pages[url], url=url, status_code=200, raise_for_status=lambda: None
+        )
+
+    monkeypatch.setattr(GLOBAL_SESSION, "get", get)
+    on_disk()
+
+    seasons = client.get("/api/seasons", query_string={"url": SERIES}).get_json()
+
+    assert [(s["season_number"], s["episode_count"]) for s in seasons["seasons"]] == [
+        (1, 3),
+        (2, 2),
+        (0, 1),
+    ]
+    assert sorted(fetched) == [base, f"{base}/staffel-0", f"{base}/staffel-2"]

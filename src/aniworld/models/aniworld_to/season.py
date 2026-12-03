@@ -14,6 +14,9 @@ from ..common.http import get_html
 from .episode import AniworldEpisode
 from .markup import class_content, language_flags, text
 
+EPISODE_ROW = re.compile(r"<tr\b[^>]*>.*?</tr>", re.DOTALL)
+ROW_TARGET = re.compile(r"""window\.location\s*=\s*['"]([^'"]+)['"]""")
+
 # Flag images in an episode row, in the order the web UI shows the badges.
 FLAG_LABELS = (
     ("german", "German Dub"),
@@ -33,6 +36,7 @@ class AniworldSeason:
                     or
                     https://aniworld.to/anime/stream/highschool-dxd/filme
         series:     <Parent series object>
+        html:       Optional. This season's page, when it was already fetched
 
     Attributes (Example):
         series:         <AniworldSeries object>
@@ -49,7 +53,7 @@ class AniworldSeason:
         syncplay()
     """
 
-    def __init__(self, url, series=None):
+    def __init__(self, url, series=None, html=None):
         if not self.is_valid_aniworld_season_url(url):
             raise ValueError(f"Invalid AniWorld season URL: {url}")
 
@@ -63,7 +67,8 @@ class AniworldSeason:
         self.__episodes = None
         self.__episode_languages = None
 
-        self.__html = None
+        # The series page already shows its current season's episodes
+        self.__html = html
 
     @staticmethod
     def is_valid_aniworld_season_url(url):
@@ -177,8 +182,8 @@ class AniworldSeason:
     @cached_property
     def _episode_rows(self):
         rows = {}
-        for row in re.findall(r"<tr\b[^>]*>.*?</tr>", self._html, re.DOTALL):
-            match = re.search(r"""window\.location\s*=\s*['"]([^'"]+)['"]""", row)
+        for row in EPISODE_ROW.findall(self._html):
+            match = ROW_TARGET.search(row)
             if not match:
                 continue
             absolute_url = urljoin(self.url, match[1])
