@@ -3,6 +3,7 @@
 import os
 import shutil
 import threading
+import time
 from collections import namedtuple
 
 import pytest
@@ -241,16 +242,16 @@ def test_a_missing_folder_has_no_size(tmp_path):
 
 @pytest.fixture
 def gated_walk(monkeypatch):
-    """folder_size that waits for the test to open the gate and counts its calls."""
+    """folder_usage that waits for the test to open the gate and counts its calls."""
     gate = threading.Event()
     calls = []
 
-    def walk(root, skip=()):
+    def walk(root, skip=(), should_stop=None):
         gate.wait(5)
         calls.append(root)
-        return 1234
+        return 1234, 1
 
-    monkeypatch.setattr(storage, "folder_size", walk)
+    monkeypatch.setattr(storage, "folder_usage", walk)
     return gate, calls
 
 
@@ -307,13 +308,131 @@ def test_refresh_rereads_the_disks(client, storage_on, fake_disks, monkeypatch):
 
 
 def test_a_failed_walk_does_not_stay_pending(tmp_path, monkeypatch):
-    def broken(root, skip=()):
+    def broken(root, skip=(), should_stop=None):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(storage, "folder_size", broken)
+    monkeypatch.setattr(storage, "folder_usage", broken)
     storage.location_size(tmp_path)
     storage.wait_for_sizes()
     assert storage.location_size(tmp_path) == (None, False)
+
+
+@pytest.fixture
+def downloading(monkeypatch):
+    """Whether a download counts as running, switched by the test."""
+    running = threading.Event()
+    monkeypatch.setattr(storage, "downloads_running", running.is_set)
+    monkeypatch.setattr(storage, "IDLE_CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(storage, "BUSY_CHECK_SECONDS", 0)
+    return running
+
+
+def wait_until(condition, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_no_walk_starts_while_a_download_runs(tmp_path, gated_walk, downloading):
+    gate, calls = gated_walk
+    gate.set()
+    downloading.set()
+
+    assert storage.location_size(tmp_path) == (None, True)
+    wait_until(lambda: storage.sizes_waiting())
+    time.sleep(0.05)
+    assert calls == []
+
+    downloading.clear()
+    storage.wait_for_sizes(5)
+    assert storage.location_size(tmp_path) == (1234, False)
+    assert len(calls) == 1
+    assert storage.sizes_waiting() is False
+
+
+def test_the_last_size_is_kept_while_a_download_runs(tmp_path, gated_walk, downloading):
+    gate, calls = gated_walk
+    gate.set()
+    storage.location_size(tmp_path)
+    storage.wait_for_sizes()
+
+    downloading.set()
+    storage._expire()
+    assert storage.location_size(tmp_path) == (1234, True)
+    wait_until(storage.sizes_waiting)
+    assert storage.location_size(tmp_path) == (1234, True)
+    assert len(calls) == 1
+
+    downloading.clear()
+    storage.wait_for_sizes(5)
+    assert storage.location_size(tmp_path) == (1234, False)
+    assert len(calls) == 2
+
+
+def test_a_walk_stops_when_a_download_starts_and_resumes_after(
+    lib, downloading, monkeypatch, caplog
+):
+    monkeypatch.setattr(storage, "WALK_PAUSE_EVERY", 1)
+    monkeypatch.setattr(storage, "WALK_PAUSE_SECONDS", 0)
+    for number in range(3):
+        write(lib / f"Show {number}" / "e1.mkv", 10)
+    real_entries = storage._entries
+    walked = []
+
+    def entries(folder):
+        walked.append(folder)
+        if len(walked) == 2:
+            downloading.set()
+        return real_entries(folder)
+
+    monkeypatch.setattr(storage, "_entries", entries)
+    caplog.set_level("INFO", logger=storage.logger.name)
+
+    assert storage.location_size(lib) == (None, True)
+    wait_until(storage.sizes_waiting)
+    assert storage.location_size(lib) == (None, True)
+
+    downloading.clear()
+    storage.wait_for_sizes(5)
+    assert storage.location_size(lib) == (30, False)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert sum("stopped for a running download" in m for m in messages) == 1
+    assert any(m.endswith("(3 files)") for m in messages)
+
+
+def test_a_postponed_walk_is_logged_once(tmp_path, gated_walk, downloading, caplog):
+    gate, _ = gated_walk
+    gate.set()
+    downloading.set()
+    caplog.set_level("INFO", logger=storage.logger.name)
+
+    for _ in range(3):
+        storage.location_size(tmp_path)
+    wait_until(storage.sizes_waiting)
+    time.sleep(0.05)
+    downloading.clear()
+    storage.wait_for_sizes(5)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert sum("postponed until" in m for m in messages) == 1
+
+
+def test_the_api_says_when_sizes_wait_for_downloads(
+    client, storage_on, fake_disks, gated_walk, downloading
+):
+    gate, _ = gated_walk
+    gate.set()
+    downloading.set()
+    client.get("/api/storage")
+    wait_until(storage.sizes_waiting)
+    assert client.get("/api/storage").get_json()["sizes_waiting_for_downloads"]
+
+    downloading.clear()
+    storage.wait_for_sizes(5)
+    data = client.get("/api/storage").get_json()
+    assert data["sizes_waiting_for_downloads"] is False
 
 
 def measured(client):

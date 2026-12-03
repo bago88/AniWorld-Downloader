@@ -152,6 +152,8 @@
       "library.storage_ring": "{percent} % belegt",
       "library.storage_low": "Speicherplatz wird knapp",
       "library.storage_unavailable": "Nicht lesbar: {names}",
+      "library.storage_waiting":
+        "Größen werden nach den laufenden Downloads neu berechnet, bis dahin gilt der letzte Stand.",
       "library.storage_failed": "Speicherplatz konnte nicht gelesen werden.",
 
       "settings.title": "Einstellungen",
