@@ -178,12 +178,34 @@
     scanAllBtn.disabled = scan.running;
   }
 
+  const SECTIONS = [
+    { key: "anime", title: () => t("missing.section_anime", "Anime"), test: (url) => url.includes("aniworld.to") },
+    { key: "series", title: () => t("missing.section_series", "TV series"), test: () => true }
+  ];
+
+  function sectionOf(entry) {
+    const url = entry.series_url || "";
+    return SECTIONS.find((section) => section.test(url)).key;
+  }
+
+  function renderSections() {
+    return SECTIONS.map((section) => {
+      const entries = series.filter((entry) => sectionOf(entry) === section.key);
+      if (!entries.length) return "";
+      return `
+        <section class="missing-section" data-section="${section.key}">
+          <h2 class="missing-section-title">${esc(section.title())} <span class="missing-section-count">${entries.length}</span></h2>
+          ${entries.map(renderSeries).join("")}
+        </section>`;
+    }).join("");
+  }
+
   function render(data) {
     series = data.series || [];
     unlinked = data.unlinked || [];
     renderStatus(data.scan, data.counts);
     list.innerHTML = series.length
-      ? series.map(renderSeries).join("")
+      ? renderSections()
       : message(
           data.scan.running
             ? t("missing.waiting", "Nothing found so far, the check is still running.")
