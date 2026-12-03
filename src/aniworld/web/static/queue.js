@@ -185,20 +185,27 @@
     return state.sort === "smart" && !state.status && !state.q;
   }
 
-  function moveButton(item, direction, fallback, symbol) {
+  // One stroke style for all four, so the arrows match whatever the font is
+  const MOVE_ICONS = {
+    top: '<path d="M6 5h12"/><path d="M7 14l5-5 5 5"/><path d="M12 9v11"/>',
+    up: '<path d="M7 11l5-5 5 5"/><path d="M12 6v13"/>',
+    down: '<path d="M7 13l5 5 5-5"/><path d="M12 18V5"/>',
+    bottom: '<path d="M6 19h12"/><path d="M7 10l5 5 5-5"/><path d="M12 15V4"/>'
+  };
+
+  function moveButton(item, direction, fallback) {
     const label = t(`queue.move_${direction}`, fallback);
-    return `<button class="icon-btn" data-action="move" data-direction="${direction}" data-id="${item.id}" title="${label}" aria-label="${label}">${symbol}</button>`;
+    return `<button class="icon-btn move-btn" data-action="move" data-direction="${direction}" data-id="${item.id}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true">${MOVE_ICONS[direction]}</svg></button>`;
   }
 
   function renderActions(item) {
     const buttons = [];
     if (item.status === "queued" && reorderable()) {
-      if (moveEnds) buttons.push(moveButton(item, "top", "Move to top", "&#10514;"));
-      buttons.push(
-        moveButton(item, "up", "Up", "&uarr;"),
-        moveButton(item, "down", "Down", "&darr;")
-      );
-      if (moveEnds) buttons.push(moveButton(item, "bottom", "Move to bottom", "&#10515;"));
+      const moves = [];
+      if (moveEnds) moves.push(moveButton(item, "top", "Move to top"));
+      moves.push(moveButton(item, "up", "Up"), moveButton(item, "down", "Down"));
+      if (moveEnds) moves.push(moveButton(item, "bottom", "Move to bottom"));
+      buttons.push(`<span class="move-group">${moves.join("")}</span>`);
     }
     if (ACTIVE.includes(item.status)) {
       const stopping = isStopping(item);

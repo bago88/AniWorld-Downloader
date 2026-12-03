@@ -553,6 +553,38 @@ h3 {
   background: var(--danger-soft);
 }
 
+/* reordering buttons sit together and stay neutral on hover; red is for removing */
+.move-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.move-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.move-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.move-btn:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
 /* the second press on a stopping download, which kills it mid episode */
 .icon-btn-danger {
   color: var(--danger-text);
