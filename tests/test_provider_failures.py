@@ -526,6 +526,59 @@ def test_episode_only_refreshes_a_gone_player_link_once(monkeypatch, site, outco
     assert requested == [episode_url, f"{origin}/r?t=1", episode_url, f"{origin}/r?t=2"]
 
 
+@pytest.mark.parametrize("outcome", ["fresh", "still-gone", "hoster-gone"])
+def test_aniworld_refreshes_a_player_link_that_answers_404(monkeypatch, outcome):
+    """AniWorld answers an expired /r token with 404; VOE's own 404 stays final."""
+    origin = "https://aniworld.to"
+    episode_url = f"{origin}/anime/example/staffel-1/episode-1"
+    embed = "https://voe.sx/e/sample"
+    episode = AniworldEpisode(
+        episode_url, selected_provider="VOE", selected_language="German Dub"
+    )
+    requested = []
+    page_requests = 0
+
+    def get(url, **kwargs):
+        nonlocal page_requests
+        requested.append(url)
+        if url == episode_url:
+            page_requests += 1
+            return SimpleNamespace(
+                url=url,
+                status_code=200,
+                text=f'<button data-play-url="/r?t={page_requests}" '
+                'data-language-id="1" data-language-label="Deutsch" '
+                'data-provider-name="VOE"></button>',
+                raise_for_status=Mock(),
+            )
+        if outcome == "fresh" and url == f"{origin}/r?t=2":
+            return SimpleNamespace(url=embed, status_code=200, raise_for_status=Mock())
+        return SimpleNamespace(
+            url=embed if outcome == "hoster-gone" else url,
+            status_code=404,
+            raise_for_status=Mock(side_effect=RuntimeError("HTTP 404")),
+        )
+
+    monkeypatch.setattr(GLOBAL_SESSION, "get", get)
+    if outcome == "hoster-gone":
+        with pytest.raises(RuntimeError, match="HTTP 404") as exc:
+            _ = episode.provider_url
+        assert not isinstance(exc.value, PlayerLinkGone)
+        assert page_requests == 1
+        return
+    if outcome == "fresh":
+        assert episode.provider_url == embed
+    else:
+        with pytest.raises(PlayerLinkGone, match="HTTP 404"):
+            _ = episode.provider_url
+    assert requested == [episode_url, f"{origin}/r?t=1", episode_url, f"{origin}/r?t=2"]
+
+
+def test_a_404_from_another_sites_player_link_is_not_treated_as_gone():
+    response = SimpleNamespace(url="https://s.to/r?t=1", status_code=404)
+    common_http.raise_for_gone_player_link(response, "https://s.to/r?t=1")
+
+
 @pytest.mark.parametrize(
     "model, series_url, setting",
     [
