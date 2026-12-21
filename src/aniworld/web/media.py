@@ -13,27 +13,11 @@ from . import paths
 logger = get_logger(__name__)
 
 
-def _detect_working_providers():
-    """Keep only providers whose extractor is actually implemented.
-
-    Calling the extractor with an empty URL is enough: unimplemented ones raise
-    NotImplementedError, working ones fail on the bogus input instead.
-    """
-    working = []
-    for provider in SUPPORTED_PROVIDERS:
-        function = provider_functions.get(f"get_direct_link_from_{provider.lower()}")
-        if function is None:
-            continue
-        try:
-            function("")
-        except NotImplementedError:
-            continue
-        except Exception:
-            working.append(provider)
-    return tuple(working)
-
-
-WORKING_PROVIDERS = _detect_working_providers()
+WORKING_PROVIDERS = tuple(
+    provider
+    for provider in SUPPORTED_PROVIDERS
+    if f"get_direct_link_from_{provider.lower()}" in provider_functions
+)
 _PROVIDER_BY_LOWER = {p.lower(): p for p in WORKING_PROVIDERS}
 
 
@@ -91,10 +75,9 @@ PROVIDER_SITES = {
     "Moflix": "moflix",
 }
 
-# Sites nobody gets unless they ask: adult content, or a site that cannot be
-# used without work on the user's side. Every other site starts on.
+# These tabs start disabled because of adult content or browser verification.
 SITES_OFF_BY_DEFAULT = frozenset(
-    {"htv", "hentaitv", "hentaihaven", "burningseries", "kinox"}
+    {"htv", "hentaitv", "hentaihaven", "burningseries", "kinox", "moflix"}
 )
 
 # Sites that stream from their own player instead of a hoster. Each carries one

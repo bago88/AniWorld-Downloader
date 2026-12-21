@@ -130,11 +130,7 @@ def extract_voe_source_from_html(html):
 # -----------------------------
 # Main VOE functions
 # -----------------------------
-class _VOEUnavailable(ProviderUnavailable):
-    """The video is gone (404/410) or blocked behind an unsolved challenge."""
-
-
-class _VOEBlocked(_VOEUnavailable, ProviderBlocked):
+class _VOEBlocked(ProviderBlocked):
     """VOE still shows its challenge, so the video may come back later."""
 
 
@@ -160,7 +156,9 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
     def fetch(url):
         result = _voe_get(url, enhanced_headers, timeout)
         if result[2] in (404, 410):
-            raise _VOEUnavailable(f"VOE video unavailable (HTTP {result[2]}): {url}")
+            raise ProviderUnavailable(
+                f"VOE video unavailable (HTTP {result[2]}): {url}"
+            )
         return result
 
     def fetch_past_challenge(url):
@@ -212,7 +210,7 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
                     m3u8 = M3U8_URL_PATTERN.search(html2)
                     if m3u8:
                         return m3u8.group(0)
-                except (_VOEUnavailable, ChromiumDependencyError):
+                except (ProviderUnavailable, ChromiumDependencyError):
                     raise
                 except Exception as err:
                     logger.debug(f"VOE redirect fetch failed: {err}")
@@ -224,7 +222,7 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
 
             raise ValueError("No VOE video source found in page.")
 
-        except (_VOEUnavailable, ChromiumDependencyError):
+        except (ProviderUnavailable, ChromiumDependencyError):
             raise
         except (niquests.RequestException, Exception) as err:
             if attempt == max_retries - 1:
@@ -271,8 +269,7 @@ def get_preview_image_link_from_voe(embeded_voe_link, headers=None):
 
 
 if __name__ == "__main__":
-    # Tested on 2026/01/27 -> WORKING
-    # Example: https://voe.sx/e/oa16zsjaqohr
+    # Example: https://voe.sx/e/brrfb6svahr0
 
     # logging.basicConfig(level=logging.DEBUG)
 

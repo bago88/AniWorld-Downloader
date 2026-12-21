@@ -38,7 +38,9 @@ PASS, FAIL, SKIP, NOIMPL = "PASS", "FAIL", "SKIP", "NOIMPL"
 # down at any time. A 404 here usually means the video is gone, not that the
 # extractor broke. Replace it with any current embed URL from that hoster.
 FALLBACK_EMBEDS = {
-    "VOE": "https://voe.sx/e/on0cg79zre0c",
+    "VOE": "https://voe.sx/e/brrfb6svahr0",
+    "Vidara": "https://vidaraa.cc/e/t3RsTMOya72KL",
+    "Vixeo": "https://vixeo.io/e/EL08LZD6tbks",
     "Doodstream": "https://playmogo.com/e/h9ifa0wgocdz",
     "Vidmoly": "https://vidmoly.net/embed-zquo82b8dm1k.html",
     "Vidoza": "https://videzz.net/embed-xneznizpludf.html",
@@ -94,12 +96,14 @@ def is_stub(fn):
 # ---------------------------------------------------------------------------
 # Running one call safely
 # ---------------------------------------------------------------------------
-def guarded(fn, *args):
+def guarded(fn, *args, timeout=None):
     """Run `fn` with a wall clock limit, so one hung hoster cannot stall a run.
 
     Returns (value, exception). The exception itself is handed back, not a
     string, so callers can tell NotImplementedError from a real failure.
     """
+    if timeout is None:
+        timeout = TIMEOUT
     result = queue.Queue(maxsize=1)
 
     def call():
@@ -111,9 +115,9 @@ def guarded(fn, *args):
     # A stuck request must not keep the manual-check process alive on exit.
     threading.Thread(target=call, daemon=True).start()
     try:
-        return result.get(timeout=TIMEOUT)
+        return result.get(timeout=timeout)
     except queue.Empty:
-        return None, TimeoutError(f"timed out after {TIMEOUT}s")
+        return None, TimeoutError(f"timed out after {timeout}s")
 
 
 def describe(exc):
@@ -128,8 +132,14 @@ def check(kind, fn, url):
     """
     if fn is None:
         return NOIMPL, "no extractor registered", 0.0
+    from aniworld.extractors.provider import doodstream
+
+    timeout = TIMEOUT
+    if fn is doodstream.get_direct_link_from_doodstream:
+        # Both the embed and pass_md5 can use the full retry budget.
+        timeout = 2 * doodstream.REQUEST_ATTEMPTS * doodstream.REQUEST_TIMEOUT + 5
     started = time.monotonic()
-    value, exc = guarded(fn, url)
+    value, exc = guarded(fn, url, timeout=timeout)
     took = time.monotonic() - started
     if isinstance(exc, NotImplementedError):
         return NOIMPL, str(exc) or "not implemented yet", took

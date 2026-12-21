@@ -1,5 +1,6 @@
 import re
 from functools import cached_property
+from itertools import pairwise
 from urllib.parse import urljoin
 
 from ...config import (
@@ -9,6 +10,7 @@ from ...config import (
     normalize_aniworld_url,
 )
 from ..common import clean_title
+from ..common.batch import run_seasons
 from ..common.http import get_html
 from .http import AniworldPageError
 from .markup import attributes, class_content, text
@@ -38,7 +40,7 @@ class AniworldSeries:
         age_rating:     "16"
         rating:         "94%"
         imdb:           "tt2230051"
-        mal_id:         [8074] # TODO: Highschool DxD entries broken yet others prob non nsfw work
+        mal_id:         [11617, 15451, 24703, 34281]
         has_movies:     true
         seasons:        [<aniworld.models.aniworld_to.season.AniworldSeason object at 0x10afe5fd0>, [...]]
         season_count:   4
@@ -72,6 +74,7 @@ class AniworldSeries:
         self.__imdb = None
 
         self.__mal_id = None
+        self._mal_tv_counts_before_special = {}
 
         self.__has_movies = None
 
@@ -187,7 +190,7 @@ class AniworldSeries:
 
     @property
     def mal_id(self):
-        if self.__mal_id is None:
+        if not self.__mal_id:
             self.__mal_id = self.__extract_mal_id()
         return self.__mal_id
 
@@ -214,9 +217,44 @@ class AniworldSeries:
     # -----------------------------
 
     def __extract_mal_id(self):
-        from ...aniskip import get_all_seasons_by_query
+        from ...aniskip.tenrai import get_season_parts
 
-        return get_all_seasons_by_query(self.title)
+        parts = get_season_parts(self.title, start_year=self._mal_start_year)
+        self._mal_tv_counts_before_special = {
+            part.mal_id: part.episodes
+            for part, following in pairwise(parts)
+            if part.media_type == "TV" and following.media_type == "TV Special"
+        }
+        return [part.mal_id for part in parts if part.media_type == "TV"]
+
+    @cached_property
+    def _mal_start_year(self):
+        year = re.match(r"\d{4}", self.release_year or "")
+        return int(year[0]) if year else None
+
+    @cached_property
+    def _mal_continuous_entry(self):
+        from ...aniskip.tenrai import get_continuous_tv_entry
+
+        return get_continuous_tv_entry(self.title, start_year=self._mal_start_year)
+
+    @cached_property
+    def _mal_season_parts(self):
+        from ...aniskip.tenrai import align_season_parts
+
+        episode_counts = {
+            season.season_number: season.episode_count
+            for season in self.seasons
+            if not season.are_movies
+        }
+        return dict(
+            zip(
+                episode_counts,
+                align_season_parts(
+                    self.title, episode_counts.values(), start_year=self._mal_start_year
+                ),
+            )
+        )
 
     @cached_property
     def _series_meta(self):
@@ -352,16 +390,10 @@ class AniworldSeries:
     # -----------------------------
 
     def download(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.download()
+        return run_seasons(self.seasons, "download")
 
     def watch(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.watch()
+        return run_seasons(self.seasons, "watch")
 
     def syncplay(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.syncplay()
+        return run_seasons(self.seasons, "syncplay")

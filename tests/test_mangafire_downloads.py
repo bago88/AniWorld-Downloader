@@ -19,6 +19,56 @@ DARLING = "https://mangafire.to/title/zlwvm-darling-in-the-franxx"
 VELVET_KISS = "https://mangafire.to/title/z9w-velvet-kisss"
 
 
+def test_chapters_retry_after_failed_request(monkeypatch):
+    chapter = {
+        "id": 42,
+        "number": 1,
+        "name": "First chapter",
+        "language": "en",
+        "type": "official",
+        "createdAt": 0,
+    }
+    get = Mock(
+        side_effect=[
+            OSError("temporary failure"),
+            SimpleNamespace(json=lambda: {"items": [chapter]}),
+            SimpleNamespace(json=lambda: {"items": []}),
+        ]
+    )
+    monkeypatch.setattr(manga, "_get", get)
+    series = manga.MangaFireToSeries(VELVET_KISS)
+
+    with pytest.raises(OSError, match="temporary failure"):
+        _ = series.chapters
+
+    chapters = series.chapters
+    assert [item.chapter_id for item in chapters] == [42]
+    assert series.chapters is chapters
+    assert get.call_count == 3
+
+
+def test_pages_retry_after_failed_request(monkeypatch):
+    image = {"url": "https://example.invalid/page.jpg", "width": 720, "height": 1080}
+    get = Mock(
+        side_effect=[
+            OSError("temporary failure"),
+            SimpleNamespace(json=lambda: {"data": {"pages": [image]}}),
+        ]
+    )
+    monkeypatch.setattr(manga, "_get", get)
+    chapter = manga.MangaFireToChapter(
+        url=f"{VELVET_KISS}/chapter/1", chapter_id=42, chapter_number=1
+    )
+
+    with pytest.raises(OSError, match="temporary failure"):
+        _ = chapter.pages
+
+    pages = chapter.pages
+    assert [page.image_url for page in pages] == [image["url"]]
+    assert chapter.pages is pages
+    assert get.call_count == 2
+
+
 @cache
 def image_bytes(format="PNG"):
     output = BytesIO()
@@ -168,6 +218,41 @@ def test_invalid_response_preserves_existing_image(tmp_path, chapter, fetch):
 
 
 @pytest.mark.parametrize("format", ["cbz", "epub"])
+def test_archive_preserves_unselected_pages_and_unrelated_files(
+    tmp_path, chapter, fetch, format
+):
+    item = chapter(selected_path=tmp_path, selected_pages=[1], format=format)
+    folder = tmp_path / item.series_title / item.folder_name
+    folder.mkdir(parents=True)
+    originals = {"002.png": image_bytes(), "notes.txt": b"Keep me"}
+    for name, data in originals.items():
+        (folder / name).write_bytes(data)
+
+    archive = item.download()
+
+    assert read_images(archive) == {"001.png": image_bytes()}
+    assert "notes.txt" not in read_archive(archive)
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == originals
+
+
+@pytest.mark.parametrize("format", ["cbz", "epub"])
+def test_archive_reuses_loose_pages_without_overwriting_files(
+    tmp_path, chapter, fetch, format
+):
+    folder = tmp_path / "Custom folder"
+    folder.mkdir()
+    (folder / "001.png").write_bytes(image_bytes())
+    (folder / "002.png").write_bytes(b"not an image")
+
+    archive = chapter(format=format).download(folder)
+
+    fetch.assert_called_once_with("https://example.invalid/2.png")
+    assert read_images(archive) == dict.fromkeys(("001.png", "002.png"), image_bytes())
+    assert (folder / "001.png").read_bytes() == image_bytes()
+    assert (folder / "002.png").read_bytes() == b"not an image"
+
+
+@pytest.mark.parametrize("format", ["cbz", "epub"])
 def test_archive_repairs_bad_images_and_preserves_valid_pages(
     tmp_path, chapter, fetch, format
 ):
@@ -223,6 +308,7 @@ def test_failed_update_preserves_original_archive(
     with pytest.raises((OSError, ValueError)):
         item.download(folder)
     assert archive.read_bytes() == original
+    assert not folder.exists()
     assert not list(tmp_path.glob(".mangafire-*"))
 
 
@@ -640,6 +726,7 @@ def test_web_id_only_title_returns_metadata(client, volume_api):
 
     assert response.status_code == 200
     assert response.json["title"] == "DARLING in the FRANXX"
+    assert response.json["imdb"] is None
 
 
 @pytest.mark.parametrize("series_url", [DARLING, "https://mangafire.to/title/zlwvm"])

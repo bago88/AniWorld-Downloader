@@ -14,22 +14,12 @@ from urllib.parse import urlsplit, urlunsplit
 from niquests import Session
 from urllib3.exceptions import InsecureRequestWarning
 
-try:
-    from ...config import (
-        DOH_RESOLVER,
-        GLOBAL_SESSION,
-        STO_DOMAINS,
-        STO_HOST_RE,
-        STO_IP,
-    )
-except ImportError:
-    from aniworld.config import (
-        DOH_RESOLVER,
-        GLOBAL_SESSION,
-        STO_DOMAINS,
-        STO_HOST_RE,
-        STO_IP,
-    )
+from ...config import DOH_RESOLVER, GLOBAL_SESSION, STO_DOMAINS, STO_HOST_RE, STO_IP
+from ..common.http import (
+    PlayerLinkGone,
+    raise_for_gone_player_link,
+    raise_for_hoster_status,
+)
 
 warnings.simplefilter("ignore", InsecureRequestWarning)
 
@@ -121,13 +111,16 @@ def response_text(response, url):
 
 
 def _validate_response(response, requested_url):
-    response.raise_for_status()
+    raise_for_gone_player_link(response, requested_url)
     final_url = str(getattr(response, "url", "") or requested_url)
 
     # /r can redirect to the selected video host. Its body belongs to another
     # provider and callers only need the final URL, so do not validate it here.
-    if not _HOST_RE.match(final_url):
+    if urlsplit(requested_url).path == "/r" and not _HOST_RE.match(final_url):
+        raise_for_hoster_status(response)
         return response
+
+    response.raise_for_status()
 
     text = response_text(response, requested_url)
     lower = text[:20000].lower()
@@ -160,10 +153,10 @@ def _path_of(url):
     return _HOST_RE.sub("", url, count=1) or "/"
 
 
-def sto_get(url, session=None, timeout=10, **kwargs):
+def sto_get(url, session=None, timeout=10, *, preferred_host=None, **kwargs):
     """GET a serienstream URL, falling back across domains then the IP.
 
-    Returns the response of the first host that answers; remembers it.
+    Start with the requested preference or the last working host.
     """
     global _active_idx
     path = _path_of(url)
@@ -171,6 +164,8 @@ def sto_get(url, session=None, timeout=10, **kwargs):
 
     with _state_lock:
         start_idx = _active_idx
+    if preferred_host in STO_DOMAINS:
+        start_idx = STO_DOMAINS.index(preferred_host)
 
     def fetch(target, request_kwargs, *, extra_headers=None):
         nonlocal last_err
@@ -189,6 +184,8 @@ def sto_get(url, session=None, timeout=10, **kwargs):
                     **options,
                 )
                 return _validate_response(response, target)
+            except PlayerLinkGone:
+                raise
             except Exception as exc:
                 last_err = exc
                 if session is None and attempt == 0:

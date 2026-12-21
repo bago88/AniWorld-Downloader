@@ -2,10 +2,12 @@ import os
 import re
 from enum import Enum
 from html import unescape
+from urllib.parse import urlsplit
 
 from ...config import (
-    NAMING_TEMPLATE,
     SERIENSTREAM_EPISODE_PATTERN,
+    STO_ALL_HOSTS,
+    STO_DOMAINS,
     build_provider_attempt_order,
     is_sto_host,
     logger,
@@ -20,8 +22,17 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.extraction import player_buttons, resolve_stream_url
-from ..common.naming import existing_numbered_episode_path
+from ..common.extraction import (
+    player_buttons,
+    require_provider_link,
+    resolve_stream_url,
+)
+from ..common.http import (
+    PLAYER_ACCOUNT_SETTINGS,
+    PlayerLinkGone,
+    get_saved_login_player,
+)
+from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
 from .http import response_text, sto_get, sto_host, sto_rewrite
@@ -48,20 +59,6 @@ class Subtitles(Enum):
     """
 
     NONE = "None"
-
-
-# Map UI labels to enum tuples (serienstream.to labels)
-LANG_LABEL_TO_ENUM = {
-    "Deutsch": (Audio.GERMAN, Subtitles.NONE),
-    "Englisch": (Audio.ENGLISH, Subtitles.NONE),
-}
-
-# ISO language codes for media players (IINA/mpv)
-LANG_CODE_MAP = {
-    Audio.ENGLISH: "eng",
-    Audio.GERMAN: "deu",
-    Subtitles.NONE: None,
-}
 
 
 class SerienstreamEpisode:
@@ -164,6 +161,7 @@ class SerienstreamEpisode:
         self.__is_downloaded = None
 
         self.__html = None
+        self.__html_host = None
 
     # -----------------------------
     # STATIC METHODS
@@ -292,15 +290,20 @@ class SerienstreamEpisode:
     @property
     def redirect_url(self):
         if self.__redirect_url is None:
-            link = self.provider_link(self.selected_language, self.selected_provider)
-            if link is None:
-                raise ValueError(
-                    f"Language '{self.selected_language}' with provider "
-                    f"'{self.selected_provider}' is not available for "
-                    f"episode: {self.url}"
-                )
-            self.__redirect_url = link
+            self.__redirect_url = require_provider_link(self)
         return self.__redirect_url
+
+    def _fetch_player_redirect(self):
+        redirect_url = self.redirect_url
+        response = get_saved_login_player(
+            redirect_url,
+            host="serienstream.to",
+            site_hosts=STO_ALL_HOSTS,
+            hoster_timeout=10,
+        )
+        if response is None:
+            return sto_get(redirect_url, preferred_host=urlsplit(redirect_url).hostname)
+        return response
 
     @property
     def provider_url(self):
@@ -314,31 +317,34 @@ class SerienstreamEpisode:
             )
 
             # Try plain HTTP first — works when no modal is shown
-            resp = sto_get(self.redirect_url)
+            try:
+                resp = self._fetch_player_redirect()
+            except PlayerLinkGone:
+                self.__html = self.__provider_data = self.__redirect_url = None
+                resp = self._fetch_player_redirect()
             url = str(resp.url or "")
-            if is_sto_host(url) and is_player_bridge(resp.text):
+            if is_sto_host(url):
                 audio, _ = self._normalize_language(self.selected_language)
-                url = wait_for_player(
-                    sto_rewrite(self.url),
-                    self.selected_provider,
-                    f"{audio.value} Dub",
-                    "1" if audio is Audio.GERMAN else "2",
-                )
-            elif is_sto_host(url):
-                # Still on serienstream.to — modal was shown, need browser
-                _lang_map = {Audio.GERMAN: "Deutsch", Audio.ENGLISH: "Englisch"}
-                lang = self.selected_language
-                audio = lang[0] if isinstance(lang, tuple) else lang
-                language_label = _lang_map.get(audio, "Deutsch")
-
-                result = solve_sto_modal(
-                    self.url,
-                    self.selected_provider,
-                    language_label,
-                    redirect_url=self.redirect_url,
-                )
-                if result:
-                    url = result
+                audio_name = getattr(audio, "value", audio)
+                if is_player_bridge(resp.text):
+                    url = wait_for_player(
+                        sto_rewrite(self.url),
+                        self.selected_provider,
+                        f"{audio_name} Dub",
+                        "1" if audio_name == Audio.GERMAN.value else "2",
+                    )
+                else:
+                    language_label = (
+                        "Englisch" if audio_name == Audio.ENGLISH.value else "Deutsch"
+                    )
+                    result = solve_sto_modal(
+                        self.url,
+                        self.selected_provider,
+                        language_label,
+                        redirect_url=self.redirect_url,
+                    )
+                    if result:
+                        url = result
 
             parsed_provider = urlparse(url.strip())
             if (
@@ -373,13 +379,7 @@ class SerienstreamEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property
@@ -404,8 +404,16 @@ class SerienstreamEpisode:
             if not self.url:
                 raise ValueError("Episode URL is missing for HTML fetch.")
             logger.debug(f"fetching ({self.url})...")
-            resp = sto_get(self.url)
-            self.__html = response_text(resp, self.url)
+            setting = PLAYER_ACCOUNT_SETTINGS["serienstream.to"]
+            preferred_host = (
+                "serienstream.to" if os.getenv(setting, "").strip() else None
+            )
+            resp = sto_get(self.url, preferred_host=preferred_host)
+            html = response_text(resp, self.url)
+            final_url = str(getattr(resp, "url", "") or "")
+            host = (urlsplit(final_url).hostname or "").removeprefix("www.")
+            self.__html_host = host if host in STO_DOMAINS else sto_host()
+            self.__html = html
         return self.__html
 
     # -----------------------------
@@ -458,13 +466,15 @@ class SerienstreamEpisode:
 
         audio_by_label = {"Deutsch": Audio.GERMAN, "Englisch": Audio.ENGLISH}
         provider_data = {}
-        for button in player_buttons(self._html):
+        buttons = player_buttons(self._html)
+        host = self.__html_host or sto_host()
+        for button in buttons:
             audio = audio_by_label.get(button.get("data-language-label"))
             if audio is None:
                 continue
             path = button["data-play-url"]
             providers = provider_data.setdefault((audio, Subtitles.NONE), {})
-            providers[button["data-provider-name"]] = f"https://{sto_host()}{path}"
+            providers[button["data-provider-name"]] = f"https://{host}{path}"
 
         return provider_data
 

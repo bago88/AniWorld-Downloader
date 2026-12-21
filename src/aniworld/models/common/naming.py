@@ -22,6 +22,27 @@ from .numbering import (
 _EMPTY_METADATA = re.compile(r"\s*(?:\(\)|\[\]|\[imdbid-\])")
 
 
+def unquote_template(template):
+    if len(template) >= 2 and template[0] in "\"'" and template[-1] == template[0]:
+        return template[1:-1]
+    return template
+
+
+def naming_template():
+    return unquote_template(os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE))
+
+
+def split_template_extension(template):
+    stem, dot, extension = template.rpartition(".")
+    if dot and "/" not in extension and stem.rpartition("/")[2]:
+        return stem, extension.strip()
+    return template, ""
+
+
+def naming_extension():
+    return split_template_extension(naming_template())[1] or "mkv"
+
+
 def _template_values(episode, number, padding=3):
     return {
         "title": episode.series.title_cleaned,
@@ -51,7 +72,7 @@ def numbered_episode_path(
     its downloads in there even when the rendered title folder would differ,
     unless that folder is gone, e.g. renamed for a newer year range.
     """
-    template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+    template = naming_template()
     values = _template_values(episode, number, padding)
     missing = not legacy_none and any(v in (None, "") for v in values.values())
     if missing:
@@ -75,8 +96,7 @@ def numbered_episode_path(
             else _series_folder(base, parts[0], values, render)
         )
     folder = base.joinpath(*(render(part) for part in parts[1:]))
-    if "." in filename:
-        filename = filename.rsplit(".", 1)[0]
+    filename, _ = split_template_extension(filename)
     return base, folder / f"{render(filename)}.{episode._file_extension}"
 
 
@@ -152,7 +172,7 @@ def _year_span(years):
 
 def legacy_numbered_episode_paths(episode):
     """Yield the paths rendered before percent placeholders worked in folders."""
-    template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+    template = naming_template()
     if "%" not in template.rpartition("/")[0]:
         return
     for number in dict.fromkeys(
@@ -267,7 +287,7 @@ def _name_before_marker(name):
 
 def template_path(root, template, values, *, is_series, movie_folder=True):
     """Format all path components, keeping metadata inside each component."""
-    template = _braced(template, values)
+    template = _braced(unquote_template(template), values)
     values = {key: clean_title(str(value or "")) for key, value in values.items()}
     parts = template.split("/")
     if not is_series:
@@ -276,6 +296,9 @@ def template_path(root, template, values, *, is_series, movie_folder=True):
         parts[-1] = parts[-1].replace("S{season}E{episode}", "")
         if not movie_folder:
             parts = parts[-1:]
+    stem, extension = split_template_extension(parts[-1])
+    if extension:
+        parts[-1] = f"{stem}.{extension}"
     formatted = []
     for part in parts:
         part = part.format(**values)
@@ -289,7 +312,7 @@ def template_path(root, template, values, *, is_series, movie_folder=True):
     if not formatted:
         raise ValueError("Naming template does not produce a filename")
     path = Path(root).expanduser().joinpath(*formatted)
-    return path if Path(parts[-1]).suffix else Path(f"{path}.mkv")
+    return path if extension else Path(f"{path}.mkv")
 
 
 UPDATE_FOLDER_YEARS_ENV = "ANIWORLD_UPDATE_FOLDER_YEARS"
@@ -358,7 +381,7 @@ class _Series(NamedTuple):
 
 def _renamable_series(episode):
     """The series folder parts of an AniWorld or SerienStream episode."""
-    template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+    template = naming_template()
     if (
         not update_folder_years_enabled()
         or "/" not in template

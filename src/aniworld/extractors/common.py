@@ -12,15 +12,11 @@ _JSON_LD = re.compile(
 
 
 class ProviderUnavailable(ValueError):
-    """The hoster refuses this video in a way another attempt cannot change."""
+    """The hoster cannot serve this video on an immediate retry."""
 
 
 class ProviderBlocked(ProviderUnavailable):
     """The hoster has the video but blocks this connection for now."""
-
-
-class PlayerVerificationUnfinished(ProviderBlocked, TimeoutError):
-    """The site's player verification ran out before anyone solved it."""
 
 
 def walk_objects(value):

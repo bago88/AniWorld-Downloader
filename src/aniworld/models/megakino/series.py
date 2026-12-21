@@ -28,7 +28,7 @@ try:
     from ..common.common import (
         watch as episode_watch,
     )
-    from ..common.extraction import resolve_stream_url
+    from ..common.extraction import require_provider_link, resolve_stream_url
     from ..common.naming import template_path
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
@@ -57,7 +57,10 @@ except ImportError:
     from aniworld.models.common import (
         watch as episode_watch,
     )
-    from aniworld.models.common.extraction import resolve_stream_url
+    from aniworld.models.common.extraction import (
+        require_provider_link,
+        resolve_stream_url,
+    )
     from aniworld.models.common.naming import template_path
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
@@ -112,9 +115,6 @@ class MegaKinoEpisode:
 
         # https://jellyfin.org/docs/general/server/media/shows/#organization
         self.__base_folder = None
-        self.__folder_path = None
-        self.__file_name = None
-        self.__file_extension = None
         self.__episode_path = None
 
         self.__is_downloaded = None
@@ -410,33 +410,6 @@ class MegaKinoEpisode:
         if not value:
             return None
         return urljoin(self.url, value.strip())
-
-    @staticmethod
-    def __format_naming_part(
-        template_part,
-        *,
-        title,
-        year,
-        language,
-        imdbid="",
-        season="",
-        episode="",
-    ):
-        formatted = template_part.format(
-            title=title,
-            year=year,
-            imdbid=imdbid,
-            season=season,
-            episode=episode,
-            language=language,
-        )
-
-        if not imdbid:
-            formatted = re.sub(r"\s*\[imdbid-\]\s*", " ", formatted)
-
-        formatted = re.sub(r"\bS\s*E\b", " ", formatted)
-        formatted = re.sub(r"\s+", " ", formatted).strip()
-        return formatted
 
     # -----------------------------
     # private extractors
@@ -924,8 +897,8 @@ class MegaKinoEpisode:
     def selected_path(self, value):
         self.__selected_path_param = value
         self.__selected_path = None
+        self.__is_downloaded = None
         self.__base_folder = None
-        self.__folder_path = None
         self.__episode_path = None
 
     @property
@@ -945,9 +918,7 @@ class MegaKinoEpisode:
         self.__provider_url = None
         self.__is_downloaded = None
         self.__base_folder = None
-        self.__folder_path = None
         self.__episode_path = None
-        self.__file_name = None
 
     @property
     def selected_provider(self):
@@ -967,14 +938,7 @@ class MegaKinoEpisode:
     @property
     def redirect_url(self):
         if self.__redirect_url is None:
-            link = self.provider_link(self.selected_language, self.selected_provider)
-            if link is None:
-                raise ValueError(
-                    f"Language '{self.selected_language}' with provider "
-                    f"'{self.selected_provider}' is not available for "
-                    f"episode: {self.url}"
-                )
-            self.__redirect_url = link
+            self.__redirect_url = require_provider_link(self)
         return self.__redirect_url
 
     def provider_link(self, language=None, provider=None):

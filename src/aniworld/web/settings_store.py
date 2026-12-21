@@ -20,6 +20,11 @@ from ..env import quote_env_value
 from ..logger import get_logger
 from ..models.common import download_control
 from ..models.common.hls import MAX_CONCURRENCY, get_concurrency
+from ..models.common.naming import (
+    naming_extension,
+    split_template_extension,
+    unquote_template,
+)
 from . import paths, schedule, webhook
 from .media import SITE_KEYS, SITE_LABELS, SITES_OFF_BY_DEFAULT, WORKING_PROVIDERS
 from .worker import MAX_PARALLEL_EPISODES, parallel_episode_count
@@ -265,23 +270,15 @@ def _naming_template():
 
 def output_format():
     """Container implied by the naming template's file extension."""
-    last = _naming_template().rstrip('"').split("/")[-1]
-    if "." in last:
-        extension = last.rsplit(".", 1)[1].strip().strip('"').lower()
-        if extension:
-            return extension
-    return "mkv"
+    return naming_extension().lower()
 
 
 def _template_with_extension(extension):
-    template = _naming_template()
-    quoted = template.startswith('"') and template.endswith('"')
-    if quoted:
-        template = template[1:-1]
-    parts = template.split("/")
-    parts[-1] = parts[-1].rsplit(".", 1)[0] + f".{extension}"
-    rebuilt = "/".join(parts)
-    return f'"{rebuilt}"' if quoted else rebuilt
+    raw = _naming_template()
+    template = unquote_template(raw)
+    stem, _ = split_template_extension(template)
+    rebuilt = f"{stem}.{extension}"
+    return f"{raw[0]}{rebuilt}{raw[-1]}" if raw != template else rebuilt
 
 
 # ---------------------------------------------------------------------------

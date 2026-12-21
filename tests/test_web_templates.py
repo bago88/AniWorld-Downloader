@@ -159,9 +159,12 @@ def test_series_link_opens_the_series(client, monkeypatch, series_link_log):
         ("https://moflix-stream.xyz/titles/123/some-title", "moflix"),
     ],
 )
-def test_series_link_target_knows_the_supported_sites(url, site):
+def test_series_link_target_knows_the_supported_sites(url, site, monkeypatch):
+    from aniworld.web.settings_store import site_env_key
     from aniworld.web.views.pages import series_link_target
 
+    # Moflix starts switched off, so turn on whichever site is under test.
+    monkeypatch.setenv(site_env_key(site), "1")
     assert series_link_target(url)["site"] == site
 
 

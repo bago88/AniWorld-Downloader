@@ -21,13 +21,9 @@ from urllib.parse import urljoin
 
 import niquests
 
+from ...config import DEFAULT_USER_AGENT, logger
 from . import download_size
 from .download_control import download_pause, limited_request, read_body
-
-try:
-    from ...config import DEFAULT_USER_AGENT, logger
-except ImportError:
-    from aniworld.config import DEFAULT_USER_AGENT, logger
 
 
 class HLSUnsupported(Exception):
@@ -38,6 +34,7 @@ DEFAULT_CONCURRENCY = 8
 MAX_CONCURRENCY = 32
 SEGMENT_RETRIES = 3
 SEGMENT_TIMEOUT = 30
+BYTE_RANGE_TAG = "#EXT-X-BYTERANGE"
 
 # Audio rendition LANGUAGE values seen in the wild, keyed by ffmpeg lang code
 _LANG_PREFIXES = {
@@ -261,9 +258,13 @@ def _select_audio_rendition(renditions, group_id, preferred_lang):
     return candidates[0]
 
 
+def _has_endlist(text):
+    return any(line.strip() == "#EXT-X-ENDLIST" for line in text.splitlines())
+
+
 def _parse_media_playlist(text, base_url):
     """Return (segments, init_uri) where each segment is (uri, key, sequence)."""
-    if "#EXT-X-ENDLIST" not in text:
+    if not _has_endlist(text):
         raise HLSUnsupported("live playlist (no EXT-X-ENDLIST)")
 
     segments = []
@@ -282,7 +283,7 @@ def _parse_media_playlist(text, base_url):
             except ValueError:
                 sequence = 0
 
-        elif line.startswith("#EXT-X-BYTERANGE"):
+        elif line.startswith(BYTE_RANGE_TAG):
             raise HLSUnsupported("byte-range segments")
 
         elif line.startswith("#EXT-X-MAP:"):
@@ -431,7 +432,9 @@ class _ProgressTracker:
 # -----------------------------------------------------------------------------
 
 
-def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_factory):
+def _download_playlist(
+    playlist_url, headers, temp_prefix, suffix, tracker_factory, text=None
+):
     """Fetch every segment of a media playlist, in order, into one file.
 
     Returns the path written. The extension reflects the segment container so
@@ -452,7 +455,8 @@ def _download_playlist(playlist_url, headers, temp_prefix, suffix, tracker_facto
             raise common.DownloadCancelled("Download cancelled")
 
     check_cancelled()
-    text = _fetch_text(playlist_url, headers)
+    if text is None:
+        text = _fetch_text(playlist_url, headers)
     if "#EXT-X-STREAM-INF" in text:
         raise HLSUnsupported("expected a media playlist, got a master playlist")
 
@@ -552,20 +556,21 @@ def download_hls_parallel(
     temp_prefix = Path(temp_prefix).expanduser()
     headers = _default_headers(headers)
 
-    master_text = _fetch_text(stream_url, headers)
-    if not master_text.lstrip().startswith("#EXTM3U"):
+    video_text = _fetch_text(stream_url, headers)
+    if not video_text.lstrip().startswith("#EXTM3U"):
         raise HLSUnsupported("response is not an m3u8 playlist")
 
     video_playlist = stream_url
     audio_playlist = None
 
-    if "#EXT-X-STREAM-INF" in master_text:
-        variants, renditions = _parse_master_playlist(master_text, stream_url)
+    if "#EXT-X-STREAM-INF" in video_text:
+        variants, renditions = _parse_master_playlist(video_text, stream_url)
         if not variants:
             raise HLSUnsupported("master playlist has no variants")
 
         variant = _best_variant(variants)
         video_playlist = variant.uri
+        video_text = None
 
         rendition = _select_audio_rendition(
             renditions, variant.audio_group, preferred_audio_lang
@@ -575,14 +580,17 @@ def download_hls_parallel(
             logger.debug(
                 f"[HLS] separate audio rendition: {rendition.name or rendition.language}"
             )
+    elif not _has_endlist(video_text):
+        # A growing playlist may have finished by the time we read it again.
+        video_text = None
 
     return _download_hls_playlists(
-        video_playlist, audio_playlist, temp_prefix, headers, label
+        video_playlist, audio_playlist, temp_prefix, headers, label, video_text
     )
 
 
 def _download_hls_playlists(
-    video_playlist, audio_playlist, temp_prefix, headers, label
+    video_playlist, audio_playlist, temp_prefix, headers, label, video_text=None
 ):
     """Fetch resolved video and audio playlists, cleaning up on failure."""
     written = []
@@ -595,7 +603,12 @@ def _download_hls_playlists(
 
         written.append(
             _download_playlist(
-                video_playlist, headers, temp_prefix, ".hls_video", _video_tracker
+                video_playlist,
+                headers,
+                temp_prefix,
+                ".hls_video",
+                _video_tracker,
+                video_text,
             )
         )
 

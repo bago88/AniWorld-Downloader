@@ -1,12 +1,17 @@
 """Compatibility checks for the current AniWorld catalogue and episode markup."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from niquests import Response
+from niquests.exceptions import HTTPError
 
 from aniworld import search
 from aniworld.config import GLOBAL_SESSION
 from aniworld.models import AniworldEpisode, AniworldSeason, AniworldSeries
+from aniworld.models.common import http
 from aniworld.models.common.http import CaptchaRequired
 from aniworld.playwright import captcha
 from aniworld.providers import normalize_url
@@ -66,6 +71,25 @@ def test_current_series_metadata_and_seasons(monkeypatch):
     assert series.has_movies is True
     assert [season.season_number for season in series.seasons] == [1, 2, 0]
     assert series.season_count == 2
+
+
+@pytest.mark.parametrize("imdb", ["tt1234567", None])
+def test_series_api_returns_imdb_id_or_null(client, monkeypatch, imdb):
+    imdb_link = f'<a href="https://www.imdb.com/title/{imdb}/">IMDb</a>' if imdb else ""
+    monkeypatch.setattr(
+        GLOBAL_SESSION,
+        "get",
+        lambda url, **kwargs: _response(
+            '<h1 class="series-hero__title">Example</h1>'
+            f'<p class="series-hero__meta">{imdb_link}</p>'
+        ),
+    )
+
+    response = client.get("/api/series", query_string={"url": LEGACY})
+
+    assert response.status_code == 200
+    assert response.json["title"] == "Example"
+    assert response.json["imdb"] == imdb
 
 
 @pytest.mark.parametrize("series_url", [SERIES, LEGACY])
@@ -131,7 +155,8 @@ def test_current_episode_hoster_buttons_and_verification(monkeypatch):
     assert len(player_calls) == 2
 
 
-def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
+@pytest.mark.parametrize("saved_login", [False, True], ids=["guest", "saved-login"])
+def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch, saved_login):
     episode_url = f"{SERIES}/staffel-1/episode-1"
     redirect = "https://aniworld.to/r?t=placeholder"
     embed = "https://voe.sx/e/sample"
@@ -142,6 +167,18 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
         '<button data-play-url="/r?t=placeholder"'
         ' data-provider-name="VOE" data-language-id="1"></button>'
     )
+    if saved_login:
+        monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token")
+        response = Response()
+        response.url = redirect
+        response.status_code = 302
+        response.headers["Location"] = embed
+        account = Mock(get=Mock(return_value=response))
+        monkeypatch.setattr(
+            http, "new_http_session", lambda headers: nullcontext(account)
+        )
+
+    # The hoster can redirect the signed-in request back to a player bridge.
     monkeypatch.setattr(
         GLOBAL_SESSION,
         "get",
@@ -157,6 +194,142 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
     assert episode.provider_url == embed
     assert episode.provider_url == embed
     assert calls == [(episode_url, "VOE", "German Dub", "1")]
+
+
+CHALLENGE = {"cf-mitigated": "challenge"}
+
+
+@pytest.mark.parametrize(
+    ("final_url", "status", "headers", "resolves"),
+    [
+        ("https://playmogo.com/e/sample", 403, CHALLENGE, True),
+        ("https://playmogo.com/e/sample", 403, {}, False),
+        ("https://playmogo.com/e/sample", 410, CHALLENGE, False),
+        ("https://aniworld.to/r?t=x", 403, CHALLENGE, False),
+    ],
+    ids=["hoster-challenge", "hoster-error", "hoster-gone", "aniworld-challenge"],
+)
+def test_only_a_hoster_challenge_passes_the_player_redirect(
+    monkeypatch, final_url, status, headers, resolves
+):
+    episode = AniworldEpisode(
+        f"{SERIES}/staffel-1/episode-1",
+        selected_language="German Dub",
+        selected_provider="Doodstream",
+    )
+    episode._AniworldEpisode__html = (
+        '<button data-play-url="/r?t=x"'
+        ' data-provider-name="Doodstream" data-language-id="1"></button>'
+    )
+
+    response = Response()
+    response.url = final_url
+    response.status_code = status
+    response.headers.update(headers)
+    monkeypatch.setattr(GLOBAL_SESSION, "get", Mock(return_value=response))
+    if resolves:
+        assert episode.provider_url == final_url
+    else:
+        with pytest.raises(HTTPError, match=str(status)):
+            _ = episode.provider_url
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["https://voe.sx/e/sample", "/login", None],
+    ids=["hoster", "login-redirect", "verification-page"],
+)
+def test_saved_aniworld_login_stays_on_the_player_request(monkeypatch, location):
+    episode_url = f"{SERIES}/staffel-1/episode-1"
+    redirect_url = "https://aniworld.to/r?t=placeholder"
+    hoster_url = "https://voe.sx/e/sample"
+    episode = AniworldEpisode(
+        episode_url, selected_language="German Dub", selected_provider="VOE"
+    )
+    guest_get = Mock(
+        side_effect=[
+            _response(
+                '<button data-play-url="/r?t=placeholder"'
+                ' data-provider-name="VOE" data-language-id="1"></button>',
+                episode_url,
+            ),
+            _response("", hoster_url),
+        ]
+    )
+    monkeypatch.setattr(GLOBAL_SESSION, "get", guest_get)
+    monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token%3D")
+    response = Response()
+    response.url = redirect_url
+    response.status_code = 302 if location else 200
+    if location:
+        response.headers["Location"] = location
+    account_session = Mock()
+    account_session.get.return_value = response
+    monkeypatch.setattr(
+        http,
+        "new_http_session",
+        lambda headers: nullcontext(account_session),
+    )
+    browser = Mock()
+    monkeypatch.setattr(captcha, "wait_for_player", browser)
+
+    if location == hoster_url:
+        assert episode.provider_url == hoster_url
+        guest_get.assert_called_with(hoster_url, timeout=15)
+        assert guest_get.call_count == 2
+    else:
+        with pytest.raises(
+            CaptchaRequired, match="update ANIWORLD_ANIWORLD_REMEMBER_TOKEN"
+        ):
+            _ = episode.provider_url
+        assert guest_get.call_count == 1
+    assert guest_get.call_args_list[0].args == (episode_url,)
+    assert "Cookie" not in guest_get.call_args_list[0].kwargs["headers"]
+    account_session.get.assert_called_once_with(
+        redirect_url,
+        headers={"Cookie": "remember_token=test-token%3D"},
+        timeout=15,
+        allow_redirects=False,
+    )
+    browser.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://aniworld.to/r?t=placeholder",
+        "https://aniworld.to/login",
+        "https://aniworld.to@voe.sx/r?t=placeholder",
+        "https://aniworld.to.example/r?t=placeholder",
+        "https://aniworld.to:8443/r?t=placeholder",
+    ],
+)
+def test_saved_aniworld_login_only_accepts_its_https_player_endpoint(monkeypatch, url):
+    monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token")
+    new_session = Mock()
+    monkeypatch.setattr(http, "new_http_session", new_session)
+    assert (
+        http.get_saved_login_player(
+            url, host="aniworld.to", site_hosts=("aniworld.to",)
+        )
+        is None
+    )
+    new_session.assert_not_called()
+
+
+def test_saved_aniworld_login_rejects_a_cookie_header_as_the_value(monkeypatch):
+    monkeypatch.setenv(
+        "ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "remember_token=one; other=two"
+    )
+    new_session = Mock()
+    monkeypatch.setattr(http, "new_http_session", new_session)
+    with pytest.raises(ValueError, match="must contain only the cookie value"):
+        http.get_saved_login_player(
+            "https://aniworld.to/r?t=placeholder",
+            host="aniworld.to",
+            site_hosts=("aniworld.to",),
+        )
+    new_session.assert_not_called()
 
 
 def test_current_catalogue_cards_keep_legacy_links(monkeypatch):
@@ -182,6 +355,29 @@ def test_current_catalogue_cards_keep_legacy_links(monkeypatch):
     assert search.query_aniworld("Example") == [
         {**expected, "link": "/anime/stream/example"}
     ]
+
+
+def test_homepage_shelves_refresh_after_cache_expiry(monkeypatch):
+    def page(title):
+        return _response(
+            '<section aria-labelledby="v2-new-title">'
+            '<a href="/anime/example" class="v2-poster">'
+            f'<img src="/media/example.jpg" alt="{title}"></a></section>'
+        )
+
+    get = Mock(side_effect=[OSError("unavailable"), page("First"), page("Updated")])
+    clock = Mock(return_value=1000)
+    monkeypatch.setattr(GLOBAL_SESSION, "get", get)
+    monkeypatch.setattr(search, "_homepage_cache", {})
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=clock))
+
+    assert search.fetch_new_animes() is None
+    assert search.fetch_new_animes()[0]["title"] == "First"
+    assert search.fetch_new_animes()[0]["title"] == "First"
+    assert get.call_count == 2
+    clock.return_value += search._HOMEPAGE_CACHE_TTL + 1
+    assert search.fetch_new_animes()[0]["title"] == "Updated"
+    assert get.call_count == 3
 
 
 def test_current_latest_feed_merges_duplicate_language_rows(monkeypatch):

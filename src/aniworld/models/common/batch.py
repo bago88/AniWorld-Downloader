@@ -13,6 +13,8 @@ having the loop grind on through the rest of the season.
 """
 
 from ...config import logger
+from .common import DownloadCancelled
+from .http import PlayerVerificationTimeout
 
 
 def _label(episode):
@@ -37,24 +39,52 @@ def run_each(episodes, action):
     Returns the list of (label, error) that failed, so the caller can decide
     what to do with an incomplete run.
     """
-    episodes = list(episodes)
+    return run_batch(
+        episodes, action, lambda episode: getattr(episode, action)(), _label
+    )
+
+
+def run_seasons(seasons, action):
+    """Keep both season and episode failures without abandoning later seasons."""
+    failures = []
+    for index, season in enumerate(seasons, 1):
+        try:
+            failures.extend(getattr(season, action)() or [])
+        except (DownloadCancelled, PlayerVerificationTimeout):
+            raise
+        except Exception as exc:
+            try:
+                number = season.season_number
+            except (AttributeError, ValueError):
+                number = index
+            name = f"Season {number}"
+            logger.error("%s failed: %s", name, exc)
+            failures.append((name, exc))
+    return failures
+
+
+def run_batch(items, action, run, label):
+    """Run each item independently and report failures after the batch."""
+    items = list(items)
     failures = []
 
-    for episode in episodes:
+    for item in items:
         try:
-            getattr(episode, action)()
+            run(item)
+        except DownloadCancelled:
+            raise
         except Exception as exc:
             # KeyboardInterrupt is not an Exception, so Ctrl+C still gets out
             # of here untouched and stops the whole run.
-            label = _label(episode)
+            name = label(item)
             # Logged as it happens, then listed again in the summary. The
             # traceback is debug only, or a season with three dead links buries
             # the summary under three of them.
-            logger.error("%s failed: %s", label, exc)
-            logger.debug("%s traceback", label, exc_info=True)
-            failures.append((label, exc))
+            logger.error("%s failed: %s", name, exc)
+            logger.debug("%s traceback", name, exc_info=True)
+            failures.append((name, exc))
 
-    report(len(episodes), failures, action)
+    report(len(items), failures, action)
     return failures
 
 

@@ -3,13 +3,14 @@ import re
 from collections import defaultdict
 from urllib.parse import urljoin, urlparse
 
+from niquests.exceptions import RequestException
+
 from ...config import (
     ANIWORLD_EPISODE_PATTERN,
     GLOBAL_SESSION,
     INVERSE_LANG_KEY_MAP,
     LANG_KEY_MAP,
     LANG_LABELS,
-    NAMING_TEMPLATE,
     aniworld_page_url,
     build_provider_attempt_order,
     logger,
@@ -25,9 +26,20 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.extraction import player_buttons, resolve_stream_url
-from ..common.http import CaptchaRequired, get_html
-from ..common.naming import existing_numbered_episode_path
+from ..common.extraction import (
+    player_buttons,
+    require_provider_link,
+    resolve_stream_url,
+)
+from ..common.http import (
+    CaptchaRequired,
+    PlayerLinkGone,
+    get_html,
+    get_saved_login_player,
+    raise_for_gone_player_link,
+    raise_for_hoster_status,
+)
+from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
 from .markup import class_content, text
@@ -156,23 +168,43 @@ class AniworldEpisode:
     @property
     def redirect_url(self):
         if self.__redirect_url is None:
-            link = self.provider_link(self.selected_language, self.selected_provider)
-            if link is None:
-                raise ValueError(
-                    f"Language '{self.selected_language}' with provider "
-                    f"'{self.selected_provider}' is not available for "
-                    f"episode: {self.url}"
-                )
-            self.__redirect_url = link
+            self.__redirect_url = require_provider_link(self)
         return self.__redirect_url
+
+    def _fetch_player_redirect(self):
+        redirect_url = self.redirect_url
+        response = get_saved_login_player(
+            redirect_url,
+            host="aniworld.to",
+            site_hosts=("aniworld.to",),
+        )
+        if response is not None:
+            return response
+        response = GLOBAL_SESSION.get(redirect_url, timeout=15)
+        if urlparse(redirect_url).hostname in {
+            "aniworld.to",
+            "www.aniworld.to",
+        }:
+            raise_for_gone_player_link(response, redirect_url)
+        if urlparse(str(response.url or redirect_url)).hostname in {
+            "aniworld.to",
+            "www.aniworld.to",
+        }:
+            response.raise_for_status()
+        else:
+            raise_for_hoster_status(response)
+        return response
 
     @property
     def provider_url(self):
         if self.__provider_url is None:
             from ...playwright.captcha import is_player_bridge, wait_for_player
 
-            response = GLOBAL_SESSION.get(self.redirect_url, timeout=15)
-            response.raise_for_status()
+            try:
+                response = self._fetch_player_redirect()
+            except PlayerLinkGone:
+                self.__html = self.__provider_data = self.__redirect_url = None
+                response = self._fetch_player_redirect()
             url = str(response.url or "").strip()
             if urlparse(url).hostname in {
                 "aniworld.to",
@@ -222,13 +254,7 @@ class AniworldEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property
@@ -500,9 +526,41 @@ class AniworldEpisode:
 
         from ...aniskip import get_skip_times
 
-        mal_id = self.series.mal_id
-        if not mal_id or season_index >= len(mal_id):
-            logger.debug("No MAL ID for this season, skipping AniSkip")
-            return None
+        series = self.series
+        try:
+            mal_ids = series.mal_id
+            if not mal_ids:
+                logger.debug("No MAL ID for this season, skipping AniSkip")
+                return None
 
-        return get_skip_times(mal_id[season_index], self.season_episode_number)
+            episode_number = self.season_episode_number
+            if season_index >= len(mal_ids):
+                if len(mal_ids) == 1:
+                    entry = getattr(series, "_mal_continuous_entry", None)
+                    if entry:
+                        absolute = episode_number_from_title(self.title_en)
+                        if (
+                            absolute
+                            and absolute > episode_number
+                            and (entry.episodes is None or absolute <= entry.episodes)
+                        ):
+                            return get_skip_times(entry.mal_id, absolute)
+                return None
+
+            mal_id = mal_ids[season_index]
+            if len(mal_ids) <= getattr(series, "season_count", len(mal_ids)):
+                # AniWorld can append a special without adding another TV entry.
+                tv_count = getattr(series, "_mal_tv_counts_before_special", {}).get(
+                    mal_id
+                )
+                if not isinstance(tv_count, int) or not 0 < tv_count < episode_number:
+                    return get_skip_times(mal_id, episode_number)
+
+            for part in series._mal_season_parts.get(season_index + 1, ()):
+                if episode_number <= part.episodes:
+                    return get_skip_times(part.mal_id, episode_number)
+                episode_number -= part.episodes
+            return None
+        except (CaptchaRequired, RequestException) as exc:
+            logger.debug("Could not read AniWorld season data for AniSkip: %s", exc)
+            return None

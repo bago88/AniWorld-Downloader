@@ -20,7 +20,7 @@ It runs on **Windows, macOS, and Linux**, with **Docker** and standalone builds 
 
 ![Interactive terminal menu](https://github.com/phoenixthrush/AniWorld-Downloader/blob/models/.github/assets/demo.png?raw=true)
 
-https://github.com/user-attachments/assets/d65c4a5c-827a-45d7-a904-78977fd9aef4
+![AniWorld Downloader Web UI demo](https://github.com/phoenixthrush/AniWorld-Downloader/blob/models/.github/assets/demo.webp?raw=true)
 
 ## Quick Start
 
@@ -65,6 +65,11 @@ The Web UI also supports local accounts, optional OIDC SSO, custom CSS, and back
 
 For CAPTCHA browser visibility, manual solving, timeouts, and debug logs, see [CAPTCHA configuration](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#captcha-solving).
 
+Reuse your AniWorld or SerienStream login with `ANIWORLD_ANIWORLD_REMEMBER_TOKEN` or `ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN`, or sign in through the local CLI's browser. See the [account session guide](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#aniworld-and-serienstream-account-sessions).
+
+> [!WARNING]
+> Site-token support was introduced in v5.8.0. Use tokens at your own risk. The account consequences of high-volume downloads are unknown, and any restrictions or bans fall outside this project's support. See the [account-use notice](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#account-use-and-restrictions).
+
 ## Supported Sites
 
 AniWorld and SerienStream are the main focus of the project.
@@ -77,7 +82,7 @@ See the [supported sites documentation](https://www.phoenixthrush.com/AniWorld-D
 | SerienStream | Series | CLI, Python, Web UI | Enabled |
 | MegaKino | Movies and series | CLI, Python, Web UI | Enabled |
 | Filmo | Movies | CLI, Python, Web UI | Enabled |
-| Moflix | Movies and series | CLI, Python, Web UI | Enabled |
+| Moflix | Movies and series | CLI, Python, Web UI | Disabled |
 | MangaFire | Manga | CLI, Python, Web UI | Enabled |
 | FilmPalast | Movies | CLI, Python, Web UI | Enabled |
 | Hanime | Adult animation | CLI, Python, Web UI | Disabled |
@@ -102,6 +107,7 @@ Sites list the titles; stream hosters provide the video links. The table describ
 | Gupload | Implemented | Not implemented |
 | MoflixClick | Implemented | Not implemented |
 | Vidara | Implemented | Not implemented |
+| Vixeo | Implemented | Not implemented |
 | Vidmoly | Implemented | Implemented |
 | Vidoza | Implemented | Implemented |
 
@@ -121,7 +127,7 @@ To choose a language and provider without opening the menu:
 aniworld --no-menu --language "German Dub" --provider VOE "https://aniworld.to/anime/highschool-dxd/staffel-1/episode-1"
 ```
 
-If the browser opens for AniWorld or SerienStream, select the requested provider and language, complete verification, and continue in the player. In the Web UI, do this through **Solve captcha** in the queue.
+If the browser opens for AniWorld or SerienStream, the downloader tries to select your provider and language and complete verification automatically. If a challenge needs your input, use the browser or **Solve captcha** in the Web UI queue.
 
 For all options, more examples, or your installed version:
 
@@ -210,7 +216,7 @@ Thank you to everyone who reports issues, shares ideas, and contributes code.
 
 ### Credits
 
-AniWorld Downloader uses [mpv](https://github.com/mpv-player/mpv), [IINA](https://github.com/iina/iina), [Syncplay](https://github.com/Syncplay/syncplay), [Anime4K](https://github.com/bloc97/Anime4K), [AniSkip](https://api.aniskip.com/api-docs), [flag-icons](https://github.com/lipis/flag-icons), [new-domain-check](https://github.com/Yezun-hikari/new-domain-check), and [fake-useragent](https://github.com/fake-useragent/fake-useragent).
+AniWorld Downloader uses [mpv](https://github.com/mpv-player/mpv), [IINA](https://github.com/iina/iina), [Syncplay](https://github.com/Syncplay/syncplay), [Anime4K](https://github.com/bloc97/Anime4K), [AniSkip](https://api.aniskip.com/api-docs), [Tenrai API](https://api.tenrai.org/documentation), [flag-icons](https://github.com/lipis/flag-icons), [new-domain-check](https://github.com/Yezun-hikari/new-domain-check), and [fake-useragent](https://github.com/fake-useragent/fake-useragent).
 
 ### Other Cool Projects
 
@@ -223,6 +229,7 @@ AniWorld Downloader uses [mpv](https://github.com/mpv-player/mpv), [IINA](https:
 - [AniBridge](https://github.com/Zzackllack/AniBridge) by Zzackllack — connect supported catalogues to automation tools through FastAPI.
 - [AniLoader](https://github.com/WimWamWom/AniLoader) by WimWamWom — a web-based download manager with automation.
 - [anidl-renamer](https://github.com/eierman324/anidl-renamer) by eierman324 — a Tampermonkey userscript that generates scripts to rename downloaded files using episode titles from the Web UI.
+- [AniWorld-Downloader MediathekView branch](https://github.com/eierman324/AniWorld-Downloader/tree/feature/mediathekview) by eierman324 — download shows and films from German and Swiss public broadcasters through MediathekView.
 
 ## Support and Community
 
@@ -232,7 +239,7 @@ If the project has been useful, a star, a contribution, or a [donation](https://
 
 ## Legal Disclaimer
 
-AniWorld Downloader is a client-side tool that saves downloads to locations you choose. It does not operate a media-hosting service for third-party sites.
+AniWorld Downloader is an independent client-side tool, unaffiliated with the supported sites and stream providers. It saves downloads to locations you choose and relies on third-party services for content hosting.
 
 You are responsible for how you use it and for following the laws and terms that apply where you live. The project is provided "as is". Its maintainers are not responsible for third-party content, external links, or the availability, accuracy, legality, or reliability of outside services.
 

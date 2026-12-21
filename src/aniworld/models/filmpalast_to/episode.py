@@ -8,12 +8,12 @@ try:
     from ...config import (
         FILMPALAST_HOST_PATTERN,
         GLOBAL_SESSION,
-        NAMING_TEMPLATE,
         Audio,
         Subtitles,
         build_provider_attempt_order,
         logger,
     )
+    from ...extractors.provider.vixeo import is_vixeo_embed_url
     from ..common import ProviderData, check_downloaded, movie_folder_enabled
     from ..common.common import clean_title
     from ..common.common import (
@@ -25,20 +25,21 @@ try:
     from ..common.common import (
         watch as episode_watch,
     )
-    from ..common.extraction import resolve_stream_url
+    from ..common.extraction import require_provider_link, resolve_stream_url
     from ..common.http import get_html
+    from ..common.naming import naming_extension
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
 except ImportError:
     from aniworld.config import (
         FILMPALAST_HOST_PATTERN,
         GLOBAL_SESSION,
-        NAMING_TEMPLATE,
         Audio,
         Subtitles,
         build_provider_attempt_order,
         logger,
     )
+    from aniworld.extractors.provider.vixeo import is_vixeo_embed_url
     from aniworld.models.common import (
         ProviderData,
         check_downloaded,
@@ -54,8 +55,12 @@ except ImportError:
     from aniworld.models.common import (
         watch as episode_watch,
     )
-    from aniworld.models.common.extraction import resolve_stream_url
+    from aniworld.models.common.extraction import (
+        require_provider_link,
+        resolve_stream_url,
+    )
     from aniworld.models.common.http import get_html
+    from aniworld.models.common.naming import naming_extension
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
@@ -249,6 +254,7 @@ class FilmPalastEpisode:
     def selected_path(self, value):
         self.__selected_path_param = value
         self.__selected_path = None
+        self.__is_downloaded = None
         self.__base_folder = None
         self.__folder_path = None
         self.__episode_path = None
@@ -304,20 +310,20 @@ class FilmPalastEpisode:
     @property
     def redirect_url(self):
         if self.__redirect_url is None:
-            link = self.provider_link(self.selected_language, self.selected_provider)
-            if link is None:
-                raise ValueError(
-                    f"Language '{self.selected_language}' with provider "
-                    f"'{self.selected_provider}' is not available for "
-                    f"episode: {self.url}"
-                )
-            self.__redirect_url = link
+            self.__redirect_url = require_provider_link(self)
         return self.__redirect_url
 
     @property
     def provider_url(self):
         if self.__provider_url is None:
-            self.__provider_url = GLOBAL_SESSION.get(self.redirect_url, timeout=30).url
+            # Direct player links are already fetched by their extractors.
+            link = self.redirect_url
+            if self.selected_provider in ("VOE", "Vidara", "Vixeo") and (
+                host_to_provider(urlparse(link).hostname) == self.selected_provider
+            ):
+                self.__provider_url = link
+            else:
+                self.__provider_url = GLOBAL_SESSION.get(link, timeout=30).url
         return self.__provider_url
 
     @property
@@ -354,13 +360,7 @@ class FilmPalastEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property
@@ -418,10 +418,19 @@ class FilmPalastEpisode:
             self.__runtime_min = int(re.sub(r"[^0-9]", "", match.group(1)))
 
     def __extract_genres(self):
-        self.__genres = re.findall(
-            rf'href="(?:https?://{FILMPALAST_HOST_PATTERN}/|/)?search/genre/[^"\s]+"[^>]*>(.*?)</a>',
+        row = re.search(
+            r"<li\b[^>]*>\s*<p\b[^>]*>\s*Kategorien,\s*Genre\s*</p>(.*?)</li>",
             self._html,
+            re.DOTALL | re.IGNORECASE,
         )
+        self.__genres = []
+        if row:
+            links = re.findall(
+                rf'href="(?:https?://{FILMPALAST_HOST_PATTERN}/|/)?search/genre/[^"\s]+"[^>]*>(.*?)</a>',
+                row[1],
+                re.DOTALL,
+            )
+            self.__genres = [unescape(genre).strip() for genre in links]
 
     def __extract_description(self):
         match = re.search(
@@ -436,9 +445,11 @@ class FilmPalastEpisode:
             self.__image_url = match.group(1)
 
     def __extract_director(self):
-        match = re.search(r'href="/search/director/.*?">(.*?)</a>', self._html)
+        match = re.search(
+            r'href="/search/director/[^"]+"[^>]*>(.*?)</a>', self._html, re.DOTALL
+        )
         if match:
-            self.__director = match.group(1).strip()
+            self.__director = unescape(match[1]).strip()
 
     def __extract_actors(self):
         actors = re.findall(r'href="/search/title/.*?>(.*?)</a>', self._html)
@@ -457,18 +468,21 @@ class FilmPalastEpisode:
         #   <li class="streamPlayBtn …"> … <a … href="https://voe.sx/…">Play</a>
         pattern = re.compile(
             r'hostName">([^<]+)</p></li>\s*'
-            r'<li class="streamPlayBtn[^>]*>.*?href="([^"]+)"',
+            r'<li class="streamPlayBtn[^>]*>\s*<a\b[^>]*\s(?:href|data-player-url)="([^"]+)"',
             re.DOTALL,
         )
-        for name, href in pattern.findall(self._html):
+        html = re.sub(r"<!--.*?-->", "", self._html, flags=re.DOTALL)
+        for name, href in pattern.findall(html):
             provider = host_to_provider(name)
             if not provider or provider in providers:
                 continue
-            redirect = href.strip()
+            redirect = unescape(href.strip())
             if redirect.startswith("//"):
                 redirect = "https:" + redirect
             elif redirect.startswith("/"):
                 redirect = "https://filmpalast.to" + redirect
+            if provider == "Vixeo" and not is_vixeo_embed_url(redirect):
+                continue
             providers[provider] = redirect
 
         if not providers:

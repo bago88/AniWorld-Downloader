@@ -11,9 +11,14 @@ from urllib.request import Request, urlopen
 
 import certifi
 from niquests import Session
-from packaging.version import parse as parse_version
+from niquests.adapters import HTTPAdapter
 
-from .env import CA_BUNDLE_ENV_VARS, initialize_app_env, resolve_env_directory
+from .env import (
+    CA_BUNDLE_ENV_VARS,
+    ENV_TEMPLATE_PATH,
+    initialize_app_env,
+    resolve_env_directory,
+)
 from .logger import get_logger
 
 VERSION = None
@@ -42,21 +47,9 @@ def get_latest_version():
         return None
 
 
-def is_newest_version() -> bool:
-    """Checks if the installed version is the newest available on PyPI."""
-    if not VERSION:
-        return False
-
-    latest_version = get_latest_version()
-    if not latest_version:
-        return False
-
-    return parse_version(VERSION) >= parse_version(latest_version)
-
-
 # Resolve the app directory and load its .env file whenever config is imported.
 ANIWORLD_CONFIG_DIR = initialize_app_env(
-    Path(__file__).resolve().parent / ".env.example",
+    ENV_TEMPLATE_PATH,
     Path.home() / ".aniworld",
 )
 
@@ -161,6 +154,40 @@ def _get_random_user_agent() -> str:
 
 DEFAULT_USER_AGENT = _get_random_user_agent()
 
+
+class _SharedHTTPSAdapter(HTTPAdapter):
+    """Enable certificate verification when creating each connection pool.
+
+    Otherwise Niquests treats the first request as a TLS settings change and
+    warns if another request is already using the pool (#415).
+    """
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs.setdefault("cert_reqs", "CERT_REQUIRED")
+        super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        kwargs.setdefault("cert_reqs", "CERT_REQUIRED")
+        return super().proxy_manager_for(proxy, **kwargs)
+
+
+# The request timeout does not cover the DoH lookup, which otherwise waits
+# forever on a connection that a VPN reconnect dropped silently.
+DOH_RESOLVER = "doh+cloudflare://?timeout=10"
+
+
+def new_http_session(headers):
+    """Create an independent HTTP session with the app's network settings."""
+    session = Session(
+        resolver=[DOH_RESOLVER],
+        disable_http3=True,
+        multiplexed=False,
+        headers=headers,
+    )
+    session.verify = CA_CERT_BUNDLE
+    return session
+
+
 # TODO:
 # This is so fucking annoying because using GLOBAL_SESSION anywhere in the
 # codebase ends up importing basically every module, so even a simple fetch
@@ -169,16 +196,8 @@ DEFAULT_USER_AGENT = _get_random_user_agent()
 # I already made a lazy-loading wrapper that defers all the __init__.py imports
 # in another branch, but for now I just have to sit through the import time
 # every run, even though the actual fetch only takes about a second
-
-# The request timeout does not cover the DoH lookup, which otherwise waits
-# forever on a connection that a VPN reconnect dropped silently.
-DOH_RESOLVER = "doh+cloudflare://?timeout=10"
-
-GLOBAL_SESSION = Session(
-    resolver=[DOH_RESOLVER],
-    disable_http3=True,
-    multiplexed=False,
-    headers={
+GLOBAL_SESSION = new_http_session(
+    {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Sec-Fetch-Site": "none",
         "Sec-Fetch-Dest": "document",
@@ -190,7 +209,10 @@ GLOBAL_SESSION = Session(
         "Priority": "u=0, i",
     },
 )
-GLOBAL_SESSION.verify = CA_CERT_BUNDLE
+GLOBAL_SESSION.mount(
+    "https://",
+    _SharedHTTPSAdapter(resolver=GLOBAL_SESSION.resolver, disable_http3=True),
+)
 
 logger.debug("Config initialized successfully")
 logger.debug(
@@ -210,6 +232,7 @@ SUPPORTED_PROVIDERS = (
     "Gupload",
     "MoflixClick",
     "Vidara",
+    "Vixeo",
 )
 
 
@@ -304,6 +327,7 @@ PROVIDER_HEADERS_D = {
         "Accept-Encoding": "identity",
     },
     "Vidara": {"Referer": "https://vidara.to/"},
+    "Vixeo": {"Referer": "https://vixstream.app/"},
 }
 
 PROVIDER_HEADERS_W = {
@@ -330,6 +354,7 @@ PROVIDER_HEADERS_W = {
         "Accept-Encoding": "identity",
     },
     "Vidara": {"Referer": "https://vidara.to/"},
+    "Vixeo": {"Referer": "https://vixstream.app/"},
 }
 
 
