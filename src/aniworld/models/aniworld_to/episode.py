@@ -32,6 +32,7 @@ from ..common.extraction import (
     resolve_stream_url,
 )
 from ..common.http import (
+    ANIWORLD_GONE_STATUSES,
     CaptchaRequired,
     PlayerLinkGone,
     get_html,
@@ -185,7 +186,7 @@ class AniworldEpisode:
             "aniworld.to",
             "www.aniworld.to",
         }:
-            raise_for_gone_player_link(response, redirect_url)
+            raise_for_gone_player_link(response, redirect_url, ANIWORLD_GONE_STATUSES)
         if urlparse(str(response.url or redirect_url)).hostname in {
             "aniworld.to",
             "www.aniworld.to",

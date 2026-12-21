@@ -312,6 +312,17 @@ class Log:
     def done(self):
         return [m for level, m in self.lines if m.startswith("HLS done:")]
 
+    def parallel_done(self):
+        prefix = "[HLS] parallel download done:"
+        return [m for level, m in self.lines if m.startswith(prefix)]
+
+
+PARALLEL_DONE_LINE = re.compile(
+    r"\[HLS\] parallel download done: "
+    r"threads=(?P<threads>\d+) segments=(?P<segments>\d+) bytes=(?P<bytes>\d+) "
+    r"seconds=(?P<seconds>\d+\.\d) mb_s=(?P<mb_s>\d+\.\d\d) "
+    r"resolves=(?P<resolves>\d+) segment_retries=(?P<retries>\d+)$"
+)
 
 DONE_LINE = re.compile(
     r"HLS done: provider=(?P<provider>\S+) mode=(?P<mode>parallel|ffmpeg|manual) "
@@ -374,6 +385,9 @@ def test_parallel_download_is_muxed_and_logged(wiring, cdn):
     assert (fields["threads"], fields["segments"]) == ("4", "12")
     assert fields["bytes"] == str(len(output.read_bytes()))
     assert fields["fallback"] == "none"
+    [pr_line] = wiring.log.parallel_done()
+    pr_fields = PARALLEL_DONE_LINE.match(pr_line).groupdict()
+    assert (pr_fields["threads"], pr_fields["segments"]) == ("4", "12")
     assert list(output.parent.glob("*.hls*")) == []
 
 
@@ -406,6 +420,17 @@ def test_failed_parallel_download_retries_once_with_ffmpeg(wiring, cdn):
     assert (fields["mode"], fields["fallback"]) == ("ffmpeg", "error")
     assert fields["bytes"] == "1000"
     assert any(level == "warning" for level, _ in wiring.log.lines)
+
+
+def test_size_marks_of_a_failed_parallel_try_are_dropped(wiring, cdn):
+    cdn(tokenized(20), broken={"seg15.ts": 99})
+    with common._ffmpeg_progress_lock:
+        common._ffmpeg_progress.take_size_marks()
+    wiring.fetch("VOE", Episode([f"{BASE}/master.m3u8?t=fresh"]))
+
+    assert wiring.old_path
+    with common._ffmpeg_progress_lock:
+        assert common._ffmpeg_progress.take_size_marks() == {}
 
 
 def test_repeated_failures_pause_the_parallel_path_for_that_provider(

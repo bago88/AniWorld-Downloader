@@ -108,13 +108,27 @@ def test_the_log_line_compares_final_size_with_the_estimates():
     )
     assert line == (
         "Download size: Show S01E01.mkv final 1234.5 MB, "
-        "estimate at 10%/50%/90%: 1100.0/1220.3/1231.0 MB (VOE, parallel)"
+        "estimate 10%: 1100.0 MB, 50%: 1220.3 MB, 90%: 1231.0 MB (VOE, parallel)"
     )
 
 
 def test_the_log_line_shows_marks_that_were_never_reached():
     line = size_log_line("ep.mkv", 10 * MIB, {90: 10 * MIB}, "Vidoza", "ffmpeg")
-    assert "estimate at 10%/50%/90%: -/-/10.0 MB (Vidoza, ffmpeg)" in line
+    assert "estimate 10%: - MB, 50%: - MB, 90%: 10.0 MB (Vidoza, ffmpeg)" in line
+
+
+def test_each_mark_can_be_read_alone_by_a_log_parser():
+    import re
+
+    line = size_log_line(
+        "Show S01E01.mkv", 500 * MIB, {10: 900 * MIB, 50: 510 * MIB}, "VOE", "parallel"
+    )
+    final = re.search(r"final ([\d.]+) ?MB", line)
+    marks = {
+        int(p): float(v) for p, v in re.findall(r"(\d+)%[^\d]{0,4}([\d.]+) ?MB", line)
+    }
+    assert float(final.group(1)) == 500.0
+    assert marks == {10: 900.0, 50: 510.0}
 
 
 # ---------------------------------------------------------------------------
@@ -255,8 +269,10 @@ def test_a_finished_episode_logs_one_size_line(
 
     assert len(info_lines) == 2
     assert "Show S01E01.mkv final 0.0 MB" in info_lines[0]
-    assert "0.0/0.0/- MB (VOE, ffmpeg)" in info_lines[0]
-    assert "-/-/- MB" in info_lines[1], "the marks belong to the first episode only"
+    assert "10%: 0.0 MB, 50%: 0.0 MB, 90%: - MB (VOE, ffmpeg)" in info_lines[0]
+    assert "10%: - MB, 50%: - MB, 90%: - MB" in info_lines[1], (
+        "the marks belong to the first episode only"
+    )
 
 
 def test_no_size_log_when_the_setting_is_off(board, tmp_path, monkeypatch, info_lines):

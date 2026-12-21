@@ -1723,6 +1723,25 @@ def test_force_cancel_stops_waiting_for_a_captcha(browser, monkeypatch):
     handle.close.assert_called_once()
 
 
+def test_force_cancel_ends_the_queue_items_captcha_session(browser, monkeypatch):
+    from aniworld.models.common import common
+
+    handle, page = browser
+    monkeypatch.setattr(captcha._local, "queue_id", 9)
+    monkeypatch.setattr(captcha, "_is_captcha_page_dom", lambda page: True)
+    solver = Mock()
+    solver.ready_to_submit.return_value = False
+    monkeypatch.setattr(captcha, "_ChallengeSolver", lambda **_: solver)
+    monkeypatch.setattr(
+        common, "_force_cancel_requested", lambda: page.wait_for_timeout.call_count >= 2
+    )
+    with pytest.raises(common.DownloadCancelled):
+        captcha.solve_captcha_page(SOURCE)
+    assert page.wait_for_timeout.call_count == 2
+    assert 9 not in captcha._active_sessions
+    handle.close.assert_called_once_with()
+
+
 def test_dom_detection_waits_for_the_ddos_guard_check():
     """VOE's DDoS-Guard page has no widget, so only its title and body mark it."""
     page = Mock(frames=[])

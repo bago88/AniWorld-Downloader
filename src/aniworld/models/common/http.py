@@ -32,7 +32,11 @@ class CaptchaRequired(RuntimeError):
 
 
 class PlayerLinkGone(RuntimeError):
-    """The site's own player endpoint returned HTTP 410."""
+    """The site's own player endpoint no longer knows the link (HTTP 410)."""
+
+
+# AniWorld answers an expired /r token with 404 as well.
+ANIWORLD_GONE_STATUSES = (404, 410)
 
 
 class PlayerVerificationTimeout(TimeoutError):
@@ -54,14 +58,17 @@ def raise_for_hoster_status(response):
     response.raise_for_status()
 
 
-def raise_for_gone_player_link(response, requested_url):
+def raise_for_gone_player_link(response, requested_url, statuses=(410,)):
     """Distinguish a gone first-party player link from a hoster's HTTP error."""
-    if getattr(response, "status_code", None) != 410:
+    status = getattr(response, "status_code", None)
+    if status not in statuses:
         return
     requested = urlsplit(requested_url)
     final = urlsplit(response.url or requested_url)
     if requested.path == final.path == "/r" and requested.hostname == final.hostname:
-        raise PlayerLinkGone("The site's player link is no longer available (HTTP 410)")
+        raise PlayerLinkGone(
+            f"The site's player link is no longer available (HTTP {status})"
+        )
 
 
 def _is_external_hoster(url, site_hosts):
@@ -93,7 +100,8 @@ def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15)
             timeout=15,
             allow_redirects=False,
         )
-    raise_for_gone_player_link(response, redirect_url)
+    gone = ANIWORLD_GONE_STATUSES if host == "aniworld.to" else (410,)
+    raise_for_gone_player_link(response, redirect_url, gone)
     response.raise_for_status()
     location = response.headers.get("Location") if response.is_redirect else None
     if location:
