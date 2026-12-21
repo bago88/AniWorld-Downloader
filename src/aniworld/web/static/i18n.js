@@ -246,7 +246,10 @@
         "Die Warteschlange und die Download-Karte bekommen einen Knopf, der alle Downloads pausiert, zum Beispiel wenn du die Leitung gerade für etwas anderes brauchst. Auf Wunsch geht es nach 15, 30 oder 60 Minuten von selbst weiter. Die Rate begrenzt alle Downloads zusammen und gilt sofort, leer oder 0 heißt unbegrenzt. Eine Pause endet, wenn die App neu startet.",
       "settings.missing_page": "Seite „Fehlende Folgen“ anzeigen",
       "settings.missing_page_hint":
-        "Listet Serien aus der Bibliothek, bei denen auf AniWorld oder S.to Folgen erschienen sind, die noch nicht auf der Platte liegen. Geprüft wird im Hintergrund, eine Serie nach der anderen; geladen wird erst per Knopf.",
+        "Listet Serien aus der Bibliothek, bei denen auf AniWorld oder S.to Folgen erschienen sind, die noch nicht auf der Platte liegen. Geprüft wird im Hintergrund, je Seite eine Serie nach der anderen; geladen wird erst per Knopf.",
+      "settings.missing_auto_scan": "Im Hintergrund nach fehlenden Folgen suchen",
+      "settings.missing_auto_scan_hint":
+        "Hält die Seite „Fehlende Folgen“ aktuell, auch wenn sie nicht offen ist. Serien mit einer neuen Folge auf AniWorld oder S.to und geänderte Ordner werden innerhalb einer halben Stunde geprüft, die übrigen etwa einmal pro Woche, immer nur wenige auf einmal.",
       "settings.show_download_size": "Download-Größe anzeigen",
       "settings.show_download_size_hint":
         "Zeigt, wie viel eines laufenden Downloads schon geladen ist und die erwartete Gesamtgröße, z. B. „312 MB / ~1.2 GB“. Die meisten Hoster nennen die Größe nicht, deshalb wird sie aus dem bisherigen Fortschritt geschätzt und mit ~ markiert.",

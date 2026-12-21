@@ -23,7 +23,8 @@ def _guard():
 
 
 def _body():
-    return request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
 
 def _error(exc):
@@ -54,7 +55,7 @@ def missing_queue():
     _guard()
     data = _body()
     key, language = data.get("key"), data.get("language")
-    if not key or not language:
+    if not isinstance(key, str) or not isinstance(language, str) or not language:
         return jsonify({"error": "key and language are required"}), 400
 
     from ..auth import current_username

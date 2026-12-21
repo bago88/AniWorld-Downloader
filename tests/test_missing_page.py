@@ -17,6 +17,7 @@ from aniworld.web import db, missing
 SERIES = "https://aniworld.to/anime/stream/example"
 OTHER = "https://aniworld.to/anime/stream/other"
 FOLDER = "Example (2020) [imdbid-tt1]"
+LINK_FROM_FILE = missing._link_from_file
 
 
 def _episode(season, number, languages, url_base=SERIES):
@@ -91,9 +92,12 @@ def inline_scan(monkeypatch):
     """Run the background scan right away, without pauses or probing files."""
     missing.reset()
     monkeypatch.setattr(missing, "start_scan_thread", missing.run_scan)
-    monkeypatch.setattr(missing, "PAUSE_BETWEEN_SERIES", 0)
-    monkeypatch.setattr(missing, "PAUSE_WHILE_DOWNLOADING", 0)
+    monkeypatch.setattr(missing, "start_site_worker", missing._site_worker)
+    monkeypatch.setattr(missing, "REQUEST_PAUSE", 0)
+    monkeypatch.setattr(missing, "REQUEST_PAUSE_WHILE_DOWNLOADING", 0)
     monkeypatch.setattr(missing, "probe_language", lambda copy: None)
+    monkeypatch.setattr(missing, "_feed_sources", lambda: ())
+    monkeypatch.setattr(missing, "_link_from_file", lambda copy: None)
     yield
     missing.reset()
 
@@ -232,7 +236,7 @@ def test_cached_results_are_shown_without_asking_the_site_again(library, site):
 def test_an_old_result_is_checked_again(library, site):
     missing.request_scan()
     check = db.missing_checks()[_key(library)]
-    old = time.time() - missing.CHECK_MAX_AGE - 1
+    old = time.time() - missing.recheck_after() - 1
     db.save_missing_check(check["folder_key"], SERIES, old, result=check["result"])
 
     assert _series(missing.overview())["stale"] is True
@@ -428,3 +432,259 @@ def test_nothing_is_queued_when_no_missing_episode_is_out_in_that_language(
     )
     assert response.status_code == 400
     assert all(item["source"] != "missing" for item in db.get_queue())
+
+
+# ---------------------------------------------------------------------------
+# What is due
+# ---------------------------------------------------------------------------
+def _age(folder, seconds):
+    """Make the stored check of a folder look older."""
+    check = db.missing_checks()[_key(folder)]
+    db.save_missing_check(
+        check["folder_key"],
+        check["series_url"],
+        check["checked_at"] - seconds,
+        result=check["result"],
+    )
+
+
+@pytest.fixture
+def feed(monkeypatch):
+    """The AniWorld new-episodes page, as a list of episode URLs to fill."""
+    listed = []
+
+    def read():
+        return [{"url": url} for url in listed]
+
+    monkeypatch.setattr(missing, "_feed_sources", lambda: (("AniWorld", read),))
+    return listed
+
+
+def test_a_series_on_the_new_episodes_page_is_checked_again(library, site, feed):
+    feed.append(f"{OTHER}/staffel-1/episode-3")
+    missing.request_scan()
+    missing.request_scan()
+    assert site.fetched == [SERIES], "nothing new for Example yet"
+
+    _age(library, 60)
+    feed.append(f"{SERIES}/staffel-1/episode-5")
+    missing._schedule.feed_read_at.clear()
+    missing.request_scan()
+    assert site.fetched == [SERIES, SERIES]
+
+    missing._schedule.feed_read_at.clear()
+    missing.request_scan()
+    assert site.fetched == [SERIES, SERIES], "the same entry counts once"
+
+
+def test_entries_seen_right_after_a_start_only_renew_older_checks(library, site, feed):
+    missing.request_scan()
+    feed.append(f"{SERIES}/staffel-1/episode-5")
+    missing._schedule.feed_read_at.clear()
+    missing._schedule.feed_seen.clear()
+    missing.request_scan()
+    assert site.fetched == [SERIES], "checked just now, so already up to date"
+
+    missing.reset()
+    _age(library, missing.FIRST_FEED_GRACE + 60)
+    missing.request_scan()
+    assert site.fetched == [SERIES, SERIES]
+
+
+def test_a_changed_folder_is_checked_again(library, site):
+    missing.request_scan()
+    _put_files(library, 1, 3)
+    later = time.time() + 5
+    os.utime(library / "Season 01", (later, later))
+
+    missing.request_scan()
+    assert site.fetched == [SERIES, SERIES]
+    missing.request_scan()
+    assert site.fetched == [SERIES, SERIES]
+
+
+def test_the_oldest_checks_are_renewed_a_share_per_day(monkeypatch):
+    monkeypatch.setenv("ANIWORLD_MISSING_RECHECK_DAYS", "7")
+    assert missing._spread_share(70, 1000.0) == 0, "starts counting now"
+    assert missing._spread_share(70, 1000.0 + missing.DAY / 2) == 5
+    assert missing._spread_share(70, 1000.0 + missing.DAY) == 5
+    assert missing._spread_share(70, 1000.0 + 30 * missing.DAY) == 10, (
+        "at most one day's share after a long break"
+    )
+
+
+def test_the_spread_picks_the_oldest_checks(library, site, downloads, monkeypatch):
+    _put_files(downloads / "Other (2021)", 1, 1)
+    db.add_to_queue(
+        title="Other",
+        series_url=OTHER,
+        episodes=["x"],
+        language="German Sub",
+        provider="VOE",
+    )
+    missing.request_scan()
+    assert sorted(site.fetched) == [SERIES, OTHER]
+    _age(library, 3600)
+    monkeypatch.setattr(missing, "_spread_share", lambda total, now: 1)
+
+    missing.request_scan()
+    assert sorted(site.fetched) == [SERIES, SERIES, OTHER]
+
+
+def test_the_recheck_days_setting_is_read_and_bounded(monkeypatch):
+    monkeypatch.setenv("ANIWORLD_MISSING_RECHECK_DAYS", "3")
+    assert missing.recheck_after() == 3 * missing.DAY
+    monkeypatch.setenv("ANIWORLD_MISSING_RECHECK_DAYS", "0")
+    assert missing.recheck_after() == missing.DAY
+    monkeypatch.setenv("ANIWORLD_MISSING_RECHECK_DAYS", "soon")
+    assert missing.recheck_after() == 7 * missing.DAY
+
+
+def test_the_background_scan_flag_survives_the_settings_api(client):
+    response = client.put("/api/settings", json={"missing_auto_scan": True})
+    assert response.status_code == 200
+    assert client.get("/api/settings").get_json()["missing_auto_scan"] is True
+    exported = client.get("/api/settings/env").get_data(as_text=True)
+    assert "ANIWORLD_MISSING_AUTO_SCAN=1" in exported
+    assert "ANIWORLD_MISSING_RECHECK_DAYS=7" in exported
+
+
+# ---------------------------------------------------------------------------
+# Hiccups and pacing
+# ---------------------------------------------------------------------------
+def test_a_server_hiccup_keeps_the_last_result_and_is_tried_later(
+    library, site, monkeypatch, log
+):
+    missing.request_scan()
+    up = missing.resolve_provider
+
+    def down(url):
+        site.fetched.append(url)
+        raise RuntimeError("502 Server Error: Bad Gateway for url: x")
+
+    monkeypatch.setattr(
+        missing,
+        "resolve_provider",
+        lambda url: SimpleNamespace(name=up(url).name, series_cls=down),
+    )
+    key = _key(library)
+    missing.request_scan(keys={key}, stale_only=False)
+    entry = _series(missing.overview())
+    assert entry["missing"] == 4 and not entry["error"]
+    assert any("checked again in 30 min" in line for line in log)
+
+    missing.request_scan()
+    assert len(site.fetched) == 2, "not due before the pause is over"
+
+    for _ in range(missing.TRANSIENT_RETRIES - 1):
+        tries = missing._schedule.retries[key][0]
+        missing._schedule.retries[key] = (tries, 0)
+        missing.request_scan()
+
+    assert len(site.fetched) == 1 + missing.TRANSIENT_RETRIES
+    assert missing.overview()["series"][0]["error"].startswith("502 Server Error")
+    assert any("could not be checked: 502" in line for line in log)
+    assert key not in missing._schedule.retries
+
+
+def test_a_site_that_keeps_failing_is_left_alone_for_a_while(
+    downloads, site, monkeypatch, log
+):
+    for number in range(5):
+        _put_files(downloads / f"Show {number}", 1, 1)
+        db.set_missing_link(f"0||Show {number}", f"{SERIES}-{number}")
+
+    def down(url):
+        site.fetched.append(url)
+        raise RuntimeError("aniworld.to answered HTTP 503")
+
+    monkeypatch.setattr(
+        missing,
+        "resolve_provider",
+        lambda url: SimpleNamespace(name="AniWorld", series_cls=down),
+    )
+    missing.request_scan()
+
+    assert len(site.fetched) == missing.SITE_FAILURE_LIMIT
+    assert len(missing._schedule.retries) == 5
+    assert any("keeps failing" in line for line in log)
+
+
+def test_requests_to_one_site_are_spaced(monkeypatch):
+    monkeypatch.setattr(missing, "REQUEST_PAUSE", 0.2)
+    pacer = missing._Pacer()
+    started = time.monotonic()
+    for _ in range(3):
+        pacer.wait()
+    assert time.monotonic() - started >= 0.3
+
+
+def test_each_site_has_its_own_line(downloads, monkeypatch):
+    sto = "https://s.to/serie/example"
+    jobs = [
+        (missing.SeriesCopy(downloads / "A", None, None, "Default"), SERIES, None),
+        (missing.SeriesCopy(downloads / "B", None, None, "Default"), sto, None),
+    ]
+    names = {SERIES: "AniWorld", sto: "SerienStream"}
+    monkeypatch.setattr(
+        missing, "resolve_provider", lambda url: SimpleNamespace(name=names[url])
+    )
+    with missing._scan.lock:
+        missing._add_jobs(jobs)
+    assert {site: len(jobs) for site, jobs in missing._scan.pending.items()} == {
+        "AniWorld": 1,
+        "SerienStream": 1,
+    }
+
+
+def test_a_folder_without_a_link_is_linked_by_its_file_tags(
+    downloads, site, monkeypatch
+):
+    _put_files(downloads / FOLDER, 1, 1)
+    monkeypatch.setattr(
+        missing, "_link_from_file", lambda copy: missing.site_series_url(SERIES)
+    )
+    missing.request_scan()
+    assert db.missing_links() == {f"0||{FOLDER}": SERIES}
+    assert site.fetched == [SERIES]
+
+
+def test_the_file_tag_names_the_series(downloads, monkeypatch):
+    from aniworld.models.common import numbering
+
+    _put_files(downloads / FOLDER, 1, 1)
+    copy = missing.SeriesCopy(downloads / FOLDER, None, None, "Default")
+    monkeypatch.setattr(
+        numbering, "episode_url_from_file", lambda path: f"{SERIES}/staffel-1/episode-1"
+    )
+    assert LINK_FROM_FILE(copy) == SERIES
+    monkeypatch.setattr(numbering, "episode_url_from_file", lambda path: None)
+    assert LINK_FROM_FILE(copy) is None
+
+
+def test_a_folder_that_a_download_is_filling_waits_for_it(library, site):
+    missing.request_scan()
+    _put_files(library, 1, 3)
+    later = time.time() + 5
+    os.utime(library / "Season 01", (later, later))
+    db.add_to_queue(
+        title="Example",
+        series_url=f"{SERIES}/staffel-1",
+        episodes=[f"{SERIES}/staffel-1/episode-4"],
+        language="German Dub",
+        provider="VOE",
+    )
+    missing.request_scan()
+    assert site.fetched == [SERIES]
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/missing/scan", "/api/missing/queue", "/api/missing/link"]
+)
+def test_a_body_that_is_not_an_object_is_refused_cleanly(client, enabled, path):
+    assert client.post(path, json=["x"]).status_code < 500
+
+
+def test_a_language_that_is_not_text_is_refused(client, enabled):
+    response = client.post("/api/missing/queue", json={"key": "k", "language": ["x"]})
+    assert response.status_code == 400

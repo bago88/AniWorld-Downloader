@@ -6,6 +6,7 @@ The Discord bot and webhook keys are the exception, a token or a webhook that
 vanished on restart would be useless, so those are written through to the .env.
 """
 
+import math
 import os
 
 import niquests as requests
@@ -242,6 +243,25 @@ def max_download_rate_setting():
 def missing_page_enabled():
     """A page listing library series with released episodes not on disk yet."""
     return _flag("ANIWORLD_MISSING_PAGE")
+
+
+def missing_auto_scan_enabled():
+    """Check due series of the missing page in the background, page open or not."""
+    return _flag("ANIWORLD_MISSING_AUTO_SCAN")
+
+
+MISSING_RECHECK_DAYS = 7
+
+
+def missing_recheck_days():
+    """Days after which a series on the missing page is asked again (1-60)."""
+    try:
+        days = float(os.environ.get("ANIWORLD_MISSING_RECHECK_DAYS", ""))
+    except ValueError:
+        return MISSING_RECHECK_DAYS
+    if math.isnan(days):
+        return MISSING_RECHECK_DAYS
+    return min(max(days, 1), 60)
 
 
 def download_size_enabled():
@@ -525,6 +545,7 @@ def read_settings():
         "download_controls": download_controls_enabled(),
         "max_download_rate": max_download_rate_setting(),
         "missing_page": missing_page_enabled(),
+        "missing_auto_scan": missing_auto_scan_enabled(),
         "show_download_size": download_size_enabled(),
         "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
@@ -575,6 +596,7 @@ _BOOL_SETTINGS = {
     "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
     "download_controls": "ANIWORLD_DOWNLOAD_CONTROLS",
     "missing_page": "ANIWORLD_MISSING_PAGE",
+    "missing_auto_scan": "ANIWORLD_MISSING_AUTO_SCAN",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
@@ -776,6 +798,11 @@ def _env_sections():
                     _one_or_zero(queue_move_ends_enabled()),
                 ),
                 ("ANIWORLD_MISSING_PAGE", _one_or_zero(missing_page_enabled())),
+                (
+                    "ANIWORLD_MISSING_AUTO_SCAN",
+                    _one_or_zero(missing_auto_scan_enabled()),
+                ),
+                ("ANIWORLD_MISSING_RECHECK_DAYS", f"{missing_recheck_days():g}"),
                 (
                     "ANIWORLD_DOWNLOAD_CONTROLS",
                     _one_or_zero(download_controls_enabled()),
