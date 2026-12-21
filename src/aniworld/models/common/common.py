@@ -1360,6 +1360,121 @@ def _download_full_stream(
     )
 
 
+def _fresh_stream_url(self):
+    clear_stream = getattr(self, "_clear_stream_url_cache", None)
+    if clear_stream is not None:
+        clear_stream()
+    return self.stream_url
+
+
+def _download_full_stream_parallel(
+    self,
+    stream_url,
+    temp_full,
+    headers,
+    stream_metadata,
+    video_codec,
+    ep_label,
+    audio_code,
+):
+    """Fetch the segments in parallel, then mux the local files into `temp_full`."""
+    from .hls import cleanup_temp_files
+    from .parallel_hls import download_parallel_hls
+
+    temp_prefix = temp_full.with_suffix(".hlswork")
+    started = time.monotonic()
+    paths, stats = download_parallel_hls(
+        stream_url,
+        temp_prefix,
+        headers,
+        audio_code,
+        label=ep_label,
+        resolve_stream_url=lambda: _fresh_stream_url(self),
+    )
+    seconds = time.monotonic() - started
+    try:
+        _assemble_local_hls(
+            paths[0],
+            paths[1] if len(paths) > 1 else None,
+            temp_full,
+            video_codec,
+            stream_metadata,
+            ep_label,
+        )
+    finally:
+        cleanup_temp_files(temp_prefix)
+    logger.info(
+        f"[HLS] parallel download done: threads={stats.threads} "
+        f"segments={stats.segments} bytes={stats.bytes} seconds={seconds:.1f} "
+        f"mb_s={stats.bytes / max(seconds, 0.001) / 1_000_000:.2f} "
+        f"resolves={stats.resolves} segment_retries={stats.segment_retries}"
+    )
+
+
+def _fetch_full_stream(
+    self,
+    provider_name,
+    stream_url,
+    temp_full,
+    input_kwargs,
+    headers,
+    stream_metadata,
+    video_codec,
+    ep_label,
+    audio_code,
+):
+    """Fetch audio+video into `temp_full`, in parallel when enabled.
+
+    A parallel download that fails gets one retry through the regular path
+    with a freshly resolved stream URL.
+    """
+    from .hls import HLSUnsupported
+    from .parallel_hls import PAUSE_SECONDS, provider_pause, wants_parallel_hls
+
+    if wants_parallel_hls(provider_name, stream_url) and not provider_pause.is_paused(
+        provider_name
+    ):
+        try:
+            _download_full_stream_parallel(
+                self,
+                stream_url,
+                temp_full,
+                headers,
+                stream_metadata,
+                video_codec,
+                ep_label,
+                audio_code,
+            )
+        except HLSUnsupported as exc:
+            logger.debug(f"[HLS] parallel download not possible ({exc}); using FFmpeg")
+        except DownloadCancelled:
+            raise
+        except Exception as exc:
+            logger.warning(
+                f"[HLS] parallel download failed ({exc}), retrying once with FFmpeg"
+            )
+            if provider_pause.record_failure(provider_name):
+                logger.warning(
+                    f"[HLS] parallel download failed repeatedly for {provider_name}, "
+                    f"using FFmpeg for the next {PAUSE_SECONDS // 60} minutes"
+                )
+            stream_url = _fresh_stream_url(self)
+        else:
+            provider_pause.record_success(provider_name)
+            return
+
+    _download_full_stream(
+        stream_url,
+        temp_full,
+        input_kwargs,
+        headers,
+        stream_metadata,
+        video_codec,
+        ep_label,
+        audio_code,
+    )
+
+
 def download(self):
     """Download required audio/video streams for an episode (AniWorld + serienstream.to) with retry logic."""
     if platform.system() == "Windows":
@@ -1500,7 +1615,9 @@ def download(self):
                                 cleanup_temp_files(temp_prefix)
 
                     if not rendition_done:
-                        _download_full_stream(
+                        _fetch_full_stream(
+                            self,
+                            provider_name,
                             stream_url,
                             temp_full,
                             input_kwargs,
