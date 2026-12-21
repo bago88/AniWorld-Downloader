@@ -1816,6 +1816,7 @@ def _download_full_stream_parallel(
     from .parallel_hls import download_parallel_hls
 
     temp_prefix = temp_full.with_suffix(".hlswork")
+    started = time.monotonic()
     paths, stats = download_parallel_hls(
         stream_url,
         temp_prefix,
@@ -1824,28 +1825,25 @@ def _download_full_stream_parallel(
         label=ep_label,
         resolve_stream_url=lambda: _fresh_stream_url(self),
     )
-    join_started = time.monotonic()
+    seconds = time.monotonic() - started
     try:
-        video = ffmpeg.input(str(paths[0]))
-        inputs = (
-            (video.video, ffmpeg.input(str(paths[1])).audio)
-            if len(paths) > 1
-            else (video,)
-        )
-        _run_ffmpeg_with_progress(
-            ffmpeg.output(
-                *inputs,
-                str(temp_full),
-                vcodec=video_codec,
-                acodec="copy",
-                **stream_metadata,
-            ),
-            label=ep_label,
-            local=True,
+        _assemble_local_hls(
+            paths[0],
+            paths[1] if len(paths) > 1 else None,
+            temp_full,
+            video_codec,
+            stream_metadata,
+            ep_label,
         )
     finally:
         cleanup_temp_files(temp_prefix)
-    stats.join_seconds = time.monotonic() - join_started
+    stats.join_seconds = time.monotonic() - started - seconds
+    logger.info(
+        f"[HLS] parallel download done: threads={stats.threads} "
+        f"segments={stats.segments} bytes={stats.bytes} seconds={seconds:.1f} "
+        f"mb_s={stats.bytes / max(seconds, 0.001) / 1_000_000:.2f} "
+        f"resolves={stats.resolves} segment_retries={stats.segment_retries}"
+    )
     return stats
 
 
