@@ -294,6 +294,10 @@
       "settings.movie_folder": "Filme in eigenen Ordner legen",
       "settings.movie_folder_hint":
         'Ist die Option aus, landet ein Film direkt im Downloadpfad statt in einem "Titel (Jahr)"-Ordner.',
+      "settings.parallel_hls": "Parallele HLS-Downloads (VOE, Filemoon, Vidmoly)",
+      "settings.parallel_hls_hint":
+        "Lädt die Segmente dieser Hoster über mehrere Verbindungen und setzt den Download fort, wenn ein Stream-Link unterwegs abläuft. Bei Fehlern wird auf FFmpeg zurückgegriffen, nach mehreren Fehlern in Folge für diesen Hoster 30 Minuten lang. VOE liefert pro Verbindung etwa 2,5 MB/s; mehr Verbindungen, als die Leitung schafft, bringen nichts.",
+      "settings.hls_concurrency": "Verbindungen pro Folge",
       "settings.appearance": "Aussehen",
       "settings.custom_css_hint":
         "Eigenes CSS für alle Nutzer dieser Instanz. Schreib eigene Regeln oder hol dir ein Theme mit einer einzigen Import-Zeile. Die Anmeldeseite wird nie mitgestaltet.",

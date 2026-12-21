@@ -52,6 +52,7 @@ services:
     #   ANIWORLD_PROVIDER: "VOE"
     #   ANIWORLD_PROVIDER_FALLBACK_ORDER: "VOE,Vidmoly,Vidoza,Doodstream"
     #   ANIWORLD_HLS_CONCURRENCY: "8"
+    #   ANIWORLD_PARALLEL_HLS: "0"
 
     #   # Output files
     #   ANIWORLD_NAMING_TEMPLATE: "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"

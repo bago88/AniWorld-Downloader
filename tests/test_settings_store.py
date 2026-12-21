@@ -25,6 +25,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["enable_library"] is True, "the library is on unless turned off"
     assert settings["enable_autosync"] is False
     assert settings["movie_folder"] is True
+    assert settings["parallel_hls"] is False
     assert settings["output_format"] == "mkv"
 
 
@@ -62,6 +63,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("enable_sto", "ANIWORLD_ENABLE_STO"),
         ("enable_mangafire", "ANIWORLD_ENABLE_MANGAFIRE"),
         ("movie_folder", "ANIWORLD_MOVIE_FOLDER"),
+        ("parallel_hls", "ANIWORLD_PARALLEL_HLS"),
     ],
 )
 def test_every_toggle_round_trips(field, env_key):
@@ -678,3 +680,31 @@ def test_the_settings_carry_a_preview_for_the_page():
     preview = settings_store.read_settings()["path_preview"]
     assert preview["episode"].endswith(".mkv")
     assert preview["movie"].endswith(".mkv")
+
+
+# ---------------------------------------------------------------------------
+# Parallel HLS connections
+# ---------------------------------------------------------------------------
+def test_hls_connections_default_and_offer_the_running_value(monkeypatch):
+    monkeypatch.delenv("ANIWORLD_HLS_CONCURRENCY", raising=False)
+    settings = settings_store.read_settings()
+    assert settings["hls_concurrency"] == 8
+    assert 8 in settings["hls_concurrency_options"]
+
+    monkeypatch.setenv("ANIWORLD_HLS_CONCURRENCY", "7")
+    settings = settings_store.read_settings()
+    assert settings["hls_concurrency"] == 7
+    assert 7 in settings["hls_concurrency_options"]
+
+
+def test_hls_connections_are_saved(monkeypatch):
+    monkeypatch.delenv("ANIWORLD_HLS_CONCURRENCY", raising=False)
+    update_settings({"hls_concurrency": 4})
+    assert os.environ["ANIWORLD_HLS_CONCURRENCY"] == "4"
+    assert settings_store.read_settings()["hls_concurrency"] == 4
+
+
+@pytest.mark.parametrize("value", [0, 33, "many", None])
+def test_invalid_hls_connections_are_refused(value):
+    with pytest.raises(SettingsError):
+        update_settings({"hls_concurrency": value})
