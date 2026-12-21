@@ -8,7 +8,7 @@ from flask import Flask, jsonify, redirect, request, url_for
 from flask_wtf.csrf import CSRFProtect
 
 from ..logger import get_logger
-from . import apikeys, autosync, db, settings_store, theming, worker
+from . import apikeys, autosync, db, missing, settings_store, theming, worker
 from .version import get_version
 from .views import ADMIN_ENDPOINTS, register_blueprints
 
@@ -231,6 +231,7 @@ def _start_background_services():
     _wire_captcha_hooks()
     worker.ensure_started()
     autosync.ensure_started()
+    missing.ensure_started()
     try:
         from .discord_bot import start_if_enabled
 

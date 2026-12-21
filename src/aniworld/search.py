@@ -94,12 +94,22 @@ def random_anime():
 
 def query(keyword):
     """Return AniWorld series search results using the existing link format."""
-    response = GLOBAL_SESSION.get(SEARCH_URL, params={"term": keyword}, timeout=15)
-    response.raise_for_status()
-    return [
-        {**item, "link": item["url"].removeprefix(HOME_URL)}
-        for item in _parse_aniworld_cards(response.text)
-    ]
+    results = []
+    # The plain search page only previews 6 shows; type=shows lists them all.
+    for page in range(1, MAX_PAGES + 1):
+        response = GLOBAL_SESSION.get(
+            SEARCH_URL,
+            params={"term": keyword, "type": "shows", "page": page},
+            timeout=15,
+        )
+        response.raise_for_status()
+        results.extend(
+            {**item, "link": item["url"].removeprefix(HOME_URL)}
+            for item in _parse_aniworld_cards(response.text)
+        )
+        if not re.search(r'<a\b[^>]*\brel="next"', response.text):
+            break
+    return results
 
 
 def _relevance_score(title: str, keyword: str) -> int:
@@ -474,6 +484,51 @@ def fetch_new_episodes():
     return episodes
 
 
+def _parse_sto_feed(html):
+    # Ger-Sub (english-german) is dropped, the s.to models only download dubs
+    flags = {"german", "english"}
+    episodes = {}
+    for row in re.findall(r"<tr\b[^>]*>.*?</tr>", html, re.DOTALL):
+        link = re.search(
+            r'<a\b[^>]*href="(/serie/[^"/]+/staffel-(\d+)/episode-(\d+))"[^>]*>(.*?)</a>',
+            row,
+            re.DOTALL,
+        )
+        if not link:
+            continue
+        # One canonical host so exclusions and the queue see the same URL
+        url = f"https://serienstream.to{link[1]}"
+        date = re.search(r"<td\b[^>]*>(.*?)</td>", row, re.DOTALL)
+        entry = episodes.setdefault(
+            url,
+            {
+                "title": text(link[4]),
+                "url": url,
+                "season": int(link[2]),
+                "episode": int(link[3]),
+                "date": text(date[1]) if date else "",
+                "languages": [],
+            },
+        )
+        for flag in re.findall(r'href="#icon-flag-([a-z-]+)"', row):
+            if flag in flags and flag not in entry["languages"]:
+                entry["languages"].append(flag)
+    return list(episodes.values())
+
+
+def fetch_new_sto_episodes():
+    """Read serienstream.to's latest episode releases, merged by URL."""
+    try:
+        from .models.s_to.http import response_text, sto_get
+
+        url = "https://serienstream.to/neue-episoden"
+        response = sto_get(url, timeout=15)
+        return _parse_sto_feed(response_text(response, url))
+    except Exception as exc:
+        logger.error("Failed to fetch new s.to episodes: %s", exc)
+        return None
+
+
 @_cache_homepage
 def _fetch_homepage():
     """Fetch the AniWorld homepage HTML."""
@@ -535,16 +590,23 @@ def _extract_aniworld_shelf(html, section_id):
 
 
 def fetch_genres():
-    """Read the genre links published on the homepage."""
-    html = _fetch_homepage() or ""
-    genre_list = class_content(html, "ul", "v2-genres")
-    return _unique_genres(
-        re.findall(
-            r'<a\b[^>]*href="/genre/([^"/]+)"[^>]*>(.*?)</a>',
-            genre_list,
-            re.DOTALL,
+    """Read the genre chips listed on the search page."""
+    # The homepage shows only 11 genres; the search page chips list all of them.
+    response = GLOBAL_SESSION.get(SEARCH_URL, timeout=15)
+    response.raise_for_status()
+    genre_list = class_content(response.text, "ul", "search-chip-list")
+    return [
+        genre
+        for genre in _unique_genres(
+            re.findall(
+                r'<a\b[^>]*href="/genre/([^"/]+)"[^>]*>(.*?)</a>',
+                genre_list,
+                re.DOTALL,
+            )
         )
-    )
+        # These chips are audio/subtitle languages, not genres.
+        if genre["slug"] not in {"ger", "gersub", "engsub"}
+    ]
 
 
 def fetch_genre_animes(slug, page=1, *, limit=None):
@@ -616,7 +678,13 @@ def fetch_popular_animes():
     html = _fetch_homepage()
     if html is None:
         return None
-    return _extract_aniworld_shelf(html, "v2-trending-title")
+    # The shelf has four rankings (now, today, week, month); "now" is the default tab.
+    now = re.search(
+        r'<div\b[^>]*\bid="v2-rank-now"(.*?)(?=<div\b[^>]*\bid="v2-rank-|</section>)',
+        html,
+        re.DOTALL,
+    )
+    return _parse_aniworld_cards(now[1]) if now else []
 
 
 @_cache_homepage

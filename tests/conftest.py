@@ -105,9 +105,10 @@ def no_background_threads(monkeypatch):
     then failed. It shows up as an unrelated test failing on the queue order,
     on a different test each run, and only when the timing lines up.
     """
-    from aniworld.web import autosync, worker
+    from aniworld.web import autosync, missing, worker
 
     monkeypatch.setattr(worker, "ensure_started", lambda: None)
+    monkeypatch.setattr(missing, "ensure_started", lambda: None)
     monkeypatch.setattr(autosync, "ensure_started", lambda: None)
 
 

@@ -28,6 +28,7 @@ from ..providers import normalize_url, resolve_provider
 from ..search import fetch_new_episodes
 from . import db, paths, schedule
 from .media import BADGE_ORDER, episode_files_in_folder, folder_matches_title
+from .net_errors import is_transient
 from .settings_store import (
     autosync_cron_schedule,
     autosync_enabled,
@@ -54,6 +55,10 @@ SEASON_PAGE_READERS = 6
 # A run that could not read the feed did nothing, so it does not count as the
 # last run; it is tried again after this instead of a whole interval later
 RETRY_AFTER_FAILURE = timedelta(minutes=30)
+
+# A 5xx answer or a dropped connection for one series is tried again after
+# these pauses (seconds) before that series counts as failed for this run
+SERIES_RETRY_DELAYS = (20, 60)
 
 # aniworld tags each row with the flag graphic of its language
 FLAG_TO_LABEL = {
@@ -210,17 +215,19 @@ def _where(candidate):
 
 def _series_url(episode_url):
     """Strip an episode URL back to its series page."""
-    marker = "/staffel-"
-    return episode_url.split(marker)[0] if marker in episode_url else episode_url
+    return re.split(r"/(?:staffel-\d+|filme)(?:/|$)", episode_url, maxsplit=1)[0]
 
 
-_EPISODE_NUMBERS = re.compile(r"/staffel-(\d+)/episode-(\d+)")
+_EPISODE_NUMBERS = re.compile(r"/(?:staffel-(\d+)/episode|filme/film)-(\d+)")
 
 
 def _numbers(episode_url):
-    """(season, episode) read straight off the URL, or None if it has neither."""
+    """(season, episode) read straight off the URL, or None if it has neither.
+
+    Movies are season 0, matching their S00Exx files.
+    """
     match = _EPISODE_NUMBERS.search(episode_url)
-    return (int(match.group(1)), int(match.group(2))) if match else None
+    return (int(match.group(1) or 0), int(match.group(2))) if match else None
 
 
 def find_candidates():
@@ -377,7 +384,7 @@ def _announced_episodes(episode_urls, have, *, ambiguous_urls=None):
         if _numbers(url) is None:
             continue
         provider = resolve_provider(url)
-        season_url = url.rsplit("/episode-", 1)[0]
+        season_url = url.rsplit("/", 1)[0]
         if season_url not in seasons:
             seasons[season_url] = provider.season_cls(url=season_url)
         season = seasons[season_url]
@@ -484,6 +491,23 @@ def _handle(candidate, provider_name):
     }
 
 
+def _handle_with_retries(candidate, provider_name):
+    """_handle, tried again after a short wait when the site had a hiccup."""
+    for delay in (*SERIES_RETRY_DELAYS, None):
+        try:
+            return _handle(candidate, provider_name)
+        except Exception as exc:
+            if delay is None or not is_transient(exc):
+                raise
+            logger.warning(
+                "AutoSync: %s hit %s, trying again in %d s",
+                candidate["title"],
+                exc,
+                delay,
+            )
+            time.sleep(delay)
+
+
 def run_cycle():
     """One full pass. Returns a report dict, also stored for the AutoSync page."""
     if not _run_lock.acquire(blocking=False):
@@ -512,7 +536,7 @@ def run_cycle():
 
         for candidate in candidates:
             try:
-                rows.append(_handle(candidate, provider_name))
+                rows.append(_handle_with_retries(candidate, provider_name))
             except Exception as exc:
                 logger.error("AutoSync failed for %s: %s", candidate["title"], exc)
                 rows.append(

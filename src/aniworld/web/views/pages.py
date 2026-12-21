@@ -25,8 +25,8 @@ logger = get_logger(__name__)
 
 MAX_SERIES_LINK_LENGTH = 2048
 
-# Language options per site. AniWorld is the only one with subs.
-STO_LANGUAGES = {"1": "German Dub", "2": "English Dub"}
+# Language options per site. AniWorld and SerienStream are the only ones with subs.
+STO_LANGUAGES = {"1": "German Dub", "3": "German Sub", "2": "English Dub"}
 MEGAKINO_LANGUAGES = {"1": "German Dub"}
 
 

@@ -231,7 +231,16 @@
           </label>
           <p class="hint" data-i18n="settings.missing_page_hint">
             Lists library series with episodes out on AniWorld or S.to that are not on disk yet. Series are checked in
-            the background one at a time; nothing is downloaded until you press a button.
+            the background, one at a time per site; nothing is downloaded until you press a button.
+          </p>
+
+          <label class="checkbox">
+            <input type="checkbox" id="missingAutoScan" data-setting="missing_auto_scan" />
+            <span data-i18n="settings.missing_auto_scan">Check for missing episodes in the background</span>
+          </label>
+          <p class="hint" data-i18n="settings.missing_auto_scan_hint">
+            Keeps the missing episodes page up to date while it is closed. Series with a new episode on AniWorld or S.to
+            and folders that changed are checked within half an hour, the others about once a week, a few at a time.
           </p>
 
           <label class="checkbox">

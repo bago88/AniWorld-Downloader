@@ -33,6 +33,8 @@ services:
     #   ANIWORLD_DOWNLOAD_CONTROLS: "0"  # Pause button for all downloads and a rate limit
     #   ANIWORLD_MAX_DOWNLOAD_RATE: ""  # MB/s for all downloads together, empty = unlimited
     #   ANIWORLD_MISSING_PAGE: "0"  # Page listing library series with missing episodes
+    #   ANIWORLD_MISSING_AUTO_SCAN: "0"  # Check those series in the background
+    #   ANIWORLD_MISSING_RECHECK_DAYS: "7"  # Ask the site again after this many days
     #   ANIWORLD_QUEUE_ETA: "0"  # Estimated time left for the download and the queue
 
     #   # Web UI sites
