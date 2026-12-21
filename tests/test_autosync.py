@@ -1260,3 +1260,59 @@ def test_a_season_page_that_fails_to_load_fails_the_series():
     series = SimpleNamespace(seasons=[Season(False), Season(True)])
     with pytest.raises(RuntimeError, match="503"):
         autosync._missing_episodes(series, set())
+
+
+def test_a_server_hiccup_for_one_series_is_tried_again(feed, monkeypatch, downloads):
+    (downloads / "german-dub" / "Naruto").mkdir(parents=True)
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    monkeypatch.setattr(autosync, "SERIES_RETRY_DELAYS", (0, 0))
+    calls = []
+
+    def handle(candidate, provider_name):
+        calls.append(candidate["title"])
+        if len(calls) < 3:
+            raise RuntimeError("502 Server Error: Bad Gateway for url: https://x")
+        return {"title": candidate["title"], "status": "up-to-date"}
+
+    monkeypatch.setattr(autosync, "_handle", handle)
+    feed([entry("Naruto", "naruto")])
+
+    report = autosync.run_cycle()
+    assert len(calls) == 3
+    assert report["results"][0]["status"] == "up-to-date"
+
+
+def test_a_lasting_server_error_fails_the_series_after_the_retries(
+    feed, monkeypatch, downloads
+):
+    (downloads / "german-dub" / "Naruto").mkdir(parents=True)
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    monkeypatch.setattr(autosync, "SERIES_RETRY_DELAYS", (0, 0))
+    calls = []
+
+    def handle(candidate, provider_name):
+        calls.append(1)
+        raise RuntimeError("aniworld.to answered HTTP 503")
+
+    monkeypatch.setattr(autosync, "_handle", handle)
+    feed([entry("Naruto", "naruto")])
+
+    report = autosync.run_cycle()
+    assert len(calls) == 3
+    assert report["results"][0]["status"] == "error"
+
+
+def test_a_real_failure_is_not_tried_again(feed, monkeypatch, downloads):
+    (downloads / "german-dub" / "Naruto").mkdir(parents=True)
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    calls = []
+
+    def handle(candidate, provider_name):
+        calls.append(1)
+        raise RuntimeError("The series page lists no seasons.")
+
+    monkeypatch.setattr(autosync, "_handle", handle)
+    feed([entry("Naruto", "naruto")])
+
+    assert autosync.run_cycle()["results"][0]["status"] == "error"
+    assert calls == [1]
