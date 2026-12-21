@@ -422,6 +422,17 @@ def test_failed_parallel_download_retries_once_with_ffmpeg(wiring, cdn):
     assert any(level == "warning" for level, _ in wiring.log.lines)
 
 
+def test_size_marks_of_a_failed_parallel_try_are_dropped(wiring, cdn):
+    cdn(tokenized(20), broken={"seg15.ts": 99})
+    with common._ffmpeg_progress_lock:
+        common._ffmpeg_progress.take_size_marks()
+    wiring.fetch("VOE", Episode([f"{BASE}/master.m3u8?t=fresh"]))
+
+    assert wiring.old_path
+    with common._ffmpeg_progress_lock:
+        assert common._ffmpeg_progress.take_size_marks() == {}
+
+
 def test_repeated_failures_pause_the_parallel_path_for_that_provider(
     wiring, cdn, monkeypatch
 ):

@@ -60,11 +60,15 @@ def record_marks(marks, percent, total):
 
 
 def size_log_line(file_name, final_bytes, marks, provider, mode):
-    estimates = "/".join(
-        f"{marks[mark] / MIB:.1f}" if mark in marks else "-" for mark in LOGGED_MARKS
+    """'... final 487.5 MB, estimate 10%: 725.2 MB, 50%: - MB, 90%: ...'.
+
+    Every mark carries its own unit so a log parser can read each one alone.
+    """
+    estimates = ", ".join(
+        f"{mark}%: {marks[mark] / MIB:.1f} MB" if mark in marks else f"{mark}%: - MB"
+        for mark in LOGGED_MARKS
     )
-    percents = "/".join(f"{mark}%" for mark in LOGGED_MARKS)
     return (
         f"Download size: {file_name} final {final_bytes / MIB:.1f} MB, "
-        f"estimate at {percents}: {estimates} MB ({provider}, {mode})"
+        f"estimate {estimates} ({provider}, {mode})"
     )

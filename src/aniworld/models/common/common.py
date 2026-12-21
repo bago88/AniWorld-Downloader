@@ -1908,6 +1908,9 @@ def _fetch_full_stream(
                 )
             stream_url = _fresh_stream_url(self)
             started = time.monotonic()
+            # The FFmpeg retry starts the file over, its projections start anew
+            with _ffmpeg_progress_lock:
+                _ffmpeg_progress.take_size_marks()
         else:
             provider_pause.record_success(provider_name)
             _log_hls_done(
