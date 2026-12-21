@@ -873,9 +873,10 @@ def _put_off(site, jobs):
 def _finish_scan():
     _scan.running = False
     _scan.current = {}
-    _scan.finished_at = time.time()
     if not _scan.done:
+        # Nothing was due; the last real check stays the one shown
         return
+    _scan.finished_at = time.time()
     logger.info(
         "Missing scan: %d series checked, %d with missing episodes in %.0f s",
         _scan.done,
