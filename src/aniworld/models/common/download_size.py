@@ -10,6 +10,8 @@ KIB = 1024
 MIB = KIB * 1024
 GIB = MIB * 1024
 
+SIZE_FIELDS = ("downloaded_bytes", "total_bytes", "total_estimated")
+
 # Below this share a projection swings too wildly to be worth showing.
 MIN_ESTIMATE_FRACTION = 0.02
 # Percentages at which the projection is remembered for the size log line.
@@ -38,7 +40,13 @@ def format_size(size):
 
 
 def size_label(progress):
-    """'312 MB / ~1.2 GB', or just '312 MB' while the total is unknown."""
+    """'312 MB / ~1.2 GB', or just '312 MB' while the total is unknown.
+
+    Episodes loading side by side get one label each, joined by ' + '.
+    """
+    parts = progress.get("size_parts")
+    if parts:
+        return " + ".join(label for label in map(size_label, parts) if label)
     downloaded = progress.get("downloaded_bytes") or 0
     if downloaded <= 0:
         return ""

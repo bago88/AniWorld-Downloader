@@ -34,6 +34,8 @@ DEFAULT_CONCURRENCY = 8
 MAX_CONCURRENCY = 32
 SEGMENT_RETRIES = 3
 SEGMENT_TIMEOUT = 30
+# Segments whose size is asked up front, spread over the whole playlist
+SIZE_SAMPLES = 12
 BYTE_RANGE_TAG = "#EXT-X-BYTERANGE"
 
 # Audio rendition LANGUAGE values seen in the wild, keyed by ffmpeg lang code
@@ -162,6 +164,54 @@ def _fetch_bytes(url, headers, stop=None):
             if attempt < SEGMENT_RETRIES - 1:
                 stop.wait(2**attempt)
     raise RuntimeError(f"failed to fetch {url}: {last_error}") from last_error
+
+
+def segment_size(session, url, headers):
+    """Byte size of one segment from its headers, or None when not announced."""
+    try:
+        resp = session.get(
+            url,
+            headers={**headers, "Range": "bytes=0-0"},
+            timeout=SEGMENT_TIMEOUT,
+            stream=True,
+        )
+        try:
+            if resp.status_code == 206:
+                total = resp.headers.get("Content-Range", "").rpartition("/")[2]
+                return int(total) if total.isdigit() else None
+            if resp.status_code == 200:
+                length = resp.headers.get("Content-Length", "")
+                return int(length) if length.isdigit() else None
+            return None
+        finally:
+            resp.close()
+    except Exception:
+        return None
+
+
+def average_segment_size(uris, size_of):
+    """Mean size of a few segments spread over the playlist, or None.
+
+    Anime openings run at a much higher bitrate than the rest, so projecting
+    from the first minutes overshoots the total by up to twice.
+    """
+    if len(uris) <= SIZE_SAMPLES:
+        return None
+    step = len(uris) / SIZE_SAMPLES
+    picks = [uris[int(i * step + step / 2)] for i in range(SIZE_SAMPLES)]
+    sizes = [size for size in map(size_of, picks) if size]
+    if len(sizes) < SIZE_SAMPLES // 2:
+        return None
+    return sum(sizes) / len(sizes)
+
+
+def sample_segment_size(uris, size_of, tracker):
+    """Gives the tracker a sampled segment size without holding up the download."""
+
+    def sample():
+        tracker.segment_size = average_segment_size(uris, size_of)
+
+    threading.Thread(target=sample, name="hls-size-sample", daemon=True).start()
 
 
 # -----------------------------------------------------------------------------
@@ -382,6 +432,8 @@ class _ProgressTracker:
         self.start, self.width = span
         self.done = 0
         self.bytes_written = 0
+        # Set from another thread once the sampled segment size is known.
+        self.segment_size = None
         self._common = _common()
         # Segments arrive on pool threads; report into the caller's slot.
         self._slot = self._common._ffmpeg_progress.key()
@@ -405,11 +457,12 @@ class _ProgressTracker:
         counter = f"{self.done}/{self.total}"
         downloaded = self._earlier_bytes + self.bytes_written
         finished = self.done >= self.total and fraction >= 0.999
-        estimate = (
-            downloaded
-            if finished
-            else download_size.estimate_total(downloaded, fraction)
-        )
+        if finished:
+            estimate = downloaded
+        elif self.segment_size:
+            estimate = round(downloaded + self.segment_size * (self.total - self.done))
+        else:
+            estimate = download_size.estimate_total(downloaded, fraction)
 
         with self._common._ffmpeg_progress_lock:
             self._common._ffmpeg_progress.update(
@@ -464,6 +517,12 @@ def _download_playlist(
     output_path = temp_prefix.with_suffix(f"{suffix}{'.mp4' if init_uri else '.ts'}")
     tracker = tracker_factory(len(segments))
     concurrency = get_concurrency()
+    if download_size.download_size_enabled():
+        sample_segment_size(
+            [uri for uri, _, _ in segments],
+            lambda uri: segment_size(_session(), uri, headers),
+            tracker,
+        )
 
     key_cache = {}
     key_cache_lock = threading.Lock()

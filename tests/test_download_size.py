@@ -2,7 +2,7 @@
 
 import pytest
 
-from aniworld.models.common import common, download_size
+from aniworld.models.common import common, download_size, hls
 from aniworld.models.common.download_size import (
     GIB,
     KIB,
@@ -356,3 +356,110 @@ def test_the_size_toggle_survives_the_settings_api(client):
     assert 'data-setting="show_download_size"' in client.get("/settings").get_data(
         as_text=True
     )
+
+
+def test_parallel_episodes_are_labelled_one_by_one(board):
+    board.update(
+        key=1,
+        percent=50.0,
+        active=True,
+        downloaded_bytes=300 * MIB,
+        total_bytes=500 * MIB,
+        total_estimated=True,
+    )
+    board.update(
+        key=2,
+        percent=5.0,
+        active=True,
+        downloaded_bytes=20 * MIB,
+        total_bytes=0,
+    )
+    assert size_label(board.snapshot()) == "300 MB / ~500 MB + 20 MB"
+
+
+# ---------------------------------------------------------------------------
+# Sampled segment size
+# ---------------------------------------------------------------------------
+class _SizeResponse:
+    def __init__(self, status, headers):
+        self.status_code = status
+        self.headers = headers
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class _SizeSession:
+    def __init__(self, response):
+        self.response = response
+        self.sent = None
+
+    def get(self, url, headers=None, timeout=None, stream=False):
+        self.sent = headers
+        return self.response
+
+
+@pytest.mark.parametrize(
+    "status,headers,size",
+    [
+        (206, {"Content-Range": "bytes 0-0/4000000"}, 4000000),
+        (200, {"Content-Length": "3500000"}, 3500000),
+        (206, {"Content-Range": "bytes 0-0/*"}, None),
+        (403, {}, None),
+    ],
+)
+def test_a_segment_size_is_read_from_its_headers(status, headers, size):
+    session = _SizeSession(_SizeResponse(status, headers))
+    assert hls.segment_size(session, "https://cdn/seg1.ts", {"A": "b"}) == size
+    assert session.sent == {"A": "b", "Range": "bytes=0-0"}
+    assert session.response.closed
+
+
+def test_a_failing_request_gives_no_size():
+    class Broken:
+        def get(self, *args, **kwargs):
+            raise OSError("offline")
+
+    assert hls.segment_size(Broken(), "https://cdn/seg1.ts", {}) is None
+
+
+def test_samples_are_spread_over_the_whole_playlist():
+    asked = []
+
+    def size_of(uri):
+        asked.append(uri)
+        return 100
+
+    uris = [f"seg{i}" for i in range(120)]
+    assert hls.average_segment_size(uris, size_of) == 100
+    assert len(asked) == hls.SIZE_SAMPLES
+    assert asked[0] == "seg5" and asked[-1] == "seg115"
+
+
+def test_too_few_answers_give_no_sampled_size():
+    answers = iter([100] * (hls.SIZE_SAMPLES // 2 - 1) + [None] * hls.SIZE_SAMPLES)
+    uris = [f"seg{i}" for i in range(100)]
+    assert hls.average_segment_size(uris, lambda uri: next(answers)) is None
+
+
+def test_a_short_playlist_is_not_sampled():
+    uris = [f"seg{i}" for i in range(hls.SIZE_SAMPLES)]
+    assert hls.average_segment_size(uris, lambda uri: 100) is None
+
+
+def test_the_sampled_size_replaces_the_projection(board):
+    tracker = hls._ProgressTracker(100, "ep")
+    tracker.segment_size = 4 * MIB
+    for _ in range(10):
+        # the opening is twice as dense as the rest of the episode
+        tracker.advance(8 * MIB)
+    progress = board.get("total_bytes", key=tracker._slot)
+    assert progress == 80 * MIB + 90 * 4 * MIB
+
+
+def test_without_a_sample_the_total_is_projected(board):
+    tracker = hls._ProgressTracker(100, "ep")
+    for _ in range(10):
+        tracker.advance(8 * MIB)
+    assert board.get("total_bytes", key=tracker._slot) == 800 * MIB

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import niquests
 
-from . import hls
+from . import download_size, hls
 from .download_control import download_pause, limited_request, read_body
 from .hls import HLSUnsupported
 
@@ -384,6 +384,12 @@ class _ParallelDownload:
         label = self.label if track.kind == "video" else f"{self.label} (audio)"
         spans = hls.track_spans(len(self.tracks) > 1)
         tracker = hls._ProgressTracker(len(track.segments), label, spans[position])
+        if track.kind == "video" and download_size.download_size_enabled():
+            hls.sample_segment_size(
+                [segment[0] for segment in track.segments],
+                lambda uri: hls.segment_size(self._session(), uri, self.headers),
+                tracker,
+            )
 
         with open(path, "wb") as out:
             if track.init_uri:

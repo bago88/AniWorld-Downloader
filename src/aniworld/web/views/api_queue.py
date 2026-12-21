@@ -176,7 +176,7 @@ def _time_left(items):
     return {"queue_eta": total}
 
 
-_SIZE_FIELDS = ("downloaded_bytes", "total_bytes", "total_estimated")
+_SIZE_FIELDS = ("downloaded_bytes", "total_bytes", "total_estimated", "size_parts")
 
 
 def _with_size(progress, show):

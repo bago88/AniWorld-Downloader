@@ -664,6 +664,11 @@ def _merged(active):
         # one slot without a total leaves the sum unknown
         merged["total_bytes"] = sum(totals) if all(totals) else 0
         merged["total_estimated"] = any(slot.get("total_estimated") for slot in sized)
+        if len(sized) > 1:
+            merged["size_parts"] = [
+                {field: slot.get(field) for field in download_size.SIZE_FIELDS}
+                for slot in sized
+            ]
     return merged
 
 

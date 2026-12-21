@@ -131,6 +131,26 @@ def test_segments_arrive_in_playlist_order(work, cdn):
     assert all(h["User-Agent"] for h in fake.headers)
 
 
+@pytest.mark.parametrize("setting,sampled", [("1", True), ("0", False)])
+def test_the_video_size_is_sampled_only_when_shown(
+    work, cdn, monkeypatch, setting, sampled
+):
+    monkeypatch.setenv("ANIWORLD_SHOW_DOWNLOAD_SIZE", setting)
+    calls = []
+    monkeypatch.setattr(
+        parallel_hls.hls,
+        "sample_segment_size",
+        lambda uris, size_of, tracker: calls.append(uris),
+    )
+    cdn(tokenized(40))
+    download(work)
+
+    assert bool(calls) is sampled
+    if sampled:
+        assert len(calls) == 1 and len(calls[0]) == 40
+        assert calls[0][0].endswith("/seg0.ts?t=1")
+
+
 def test_separate_audio_rendition_is_downloaded_too(work, cdn):
     cdn(
         {
