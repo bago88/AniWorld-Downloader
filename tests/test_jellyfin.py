@@ -626,7 +626,7 @@ class EpisodeServer(Server):
         self.append({"method": method, "url": url, **kwargs})
         if "/Users?" in url or url.endswith("/Users"):
             return USERS
-        if "IncludeItemTypes=Series" in url:
+        if "Ids=" in url:
             return FakeResponse(
                 payload={
                     "Items": [
@@ -639,6 +639,7 @@ class EpisodeServer(Server):
                 }
             )
         if "IsMissing=false" in url:
+            assert "ParentId=s1" in url, "only series with missing episodes"
             return FakeResponse(
                 payload={
                     "Items": [
@@ -675,6 +676,14 @@ def test_aired_episodes_count_regular_episodes_out_long_enough(configured, monke
     }
     jellyfin.aired_episodes()
     assert len([r for r in fake if "Episode" in r["url"]]) == 2, "cached"
+
+
+def test_without_missing_episodes_nothing_else_is_asked(configured, monkeypatch):
+    fake = EpisodeServer()
+    monkeypatch.setattr(jellyfin.niquests, "request", fake.reply)
+    monkeypatch.setattr(jellyfin, "_regular_episodes", lambda user_id, query: [])
+    assert jellyfin.aired_episodes() == {}
+    assert not [r for r in fake if "Ids=" in r["url"]]
 
 
 def test_aired_episodes_are_empty_while_jellyfin_is_off(server, monkeypatch):

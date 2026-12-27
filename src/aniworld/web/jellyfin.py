@@ -350,39 +350,50 @@ def library_movies():
         movies, lifetime = [], FAILED_PROGRESS_SECONDS
     with _cache_lock:
         _movies_cache.clear()
-        _aired_cache.clear()
         _movies_cache[key] = (now + lifetime, movies)
     return list(movies)
 
 
-def _episodes(user_id, missing):
+def _regular_episodes(user_id, query):
     response = _request(
         "GET",
-        f"/Users/{user_id}/Items?IncludeItemTypes=Episode&Recursive=true"
-        f"&IsMissing={'true' if missing else 'false'}&IsUnaired=false"
+        f"/Users/{user_id}/Items?IncludeItemTypes=Episode&Recursive=true{query}"
         "&Fields=SeriesId,ParentIndexNumber,PremiereDate"
         "&EnableImages=false&EnableUserData=false",
     )
-    return (response.json() or {}).get("Items") or []
+    # Specials are numbered too differently to compare
+    return [
+        item
+        for item in (response.json() or {}).get("Items") or []
+        if item.get("ParentIndexNumber")
+    ]
 
 
 def _fetch_aired():
+    """Missing episodes first: that list is small. Only the series with some
+    are counted further, the full episode list takes too long on big libraries.
+    """
     user_id = quote(str(_user_id()), safe="")
     cutoff = time.strftime(
         "%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - AIRED_GRACE_DAYS * 86400)
     )
     counts = {}
-    for missing in (False, True):
-        for item in _episodes(user_id, missing):
-            # Specials are numbered too differently to compare
-            if not item.get("ParentIndexNumber"):
-                continue
-            if missing and not (item.get("PremiereDate") or "9") < cutoff:
-                continue
-            counts[item.get("SeriesId")] = counts.get(item.get("SeriesId"), 0) + 1
+    for item in _regular_episodes(user_id, "&IsMissing=true&IsUnaired=false"):
+        if (item.get("PremiereDate") or "9") < cutoff:
+            series_id = item.get("SeriesId")
+            counts[series_id] = counts.get(series_id, 0) + 1
+    counts.pop(None, None)
+    if not counts:
+        return {}
+    for series_id in counts:
+        present = _regular_episodes(
+            user_id, f"&ParentId={quote(str(series_id), safe='')}&IsMissing=false"
+        )
+        counts[series_id] += len(present)
+    ids = quote(",".join(str(series_id) for series_id in counts), safe=",")
     response = _request(
         "GET",
-        f"/Users/{user_id}/Items?IncludeItemTypes=Series&Recursive=true&Fields=Path"
+        f"/Users/{user_id}/Items?Ids={ids}&Fields=Path"
         "&EnableImages=false&EnableUserData=false",
     )
     aired = {}
@@ -427,6 +438,7 @@ def forget_cache():
         _user_ids.clear()
         _progress_cache.clear()
         _movies_cache.clear()
+        _aired_cache.clear()
 
 
 # ---------------------------------------------------------------------------
