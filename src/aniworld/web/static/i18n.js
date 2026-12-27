@@ -108,6 +108,8 @@
       "queue.errors": "Fehler",
       "queue.dismiss_errors": "Fehler ausblenden",
       "queue.episode_of": "Episode {current} von {total}",
+      "queue.episodes_done": "{n} Folgen",
+      "queue.episodes_done_of": "{done} von {total} Folgen",
       "queue.status.queued": "Wartet",
       "queue.status.running": "Läuft",
       "queue.status.completed": "Fertig",

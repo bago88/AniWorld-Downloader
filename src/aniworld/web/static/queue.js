@@ -120,6 +120,18 @@
       : t("queue.took", "took {time}", { time });
   }
 
+  // How many episodes a finished item wrote; a single film needs no count
+  function finishedCount(item) {
+    const total = item.total_episodes || 0;
+    if (ACTIVE.includes(item.status) || total < 2) return null;
+    const done =
+      item.status === "completed"
+        ? total - partlyFailedCount(item)
+        : Math.min(item.current_episode || 0, total);
+    if (done === total) return t("queue.episodes_done", "{n} episodes", { n: done });
+    return t("queue.episodes_done_of", "{done} of {total} episodes", { done, total });
+  }
+
   function metaLine(item) {
     const counter = t("queue.episode_of", "Episode {current} of {total}", {
       current: Math.min((item.current_episode || 0) + 1, item.total_episodes),
@@ -133,7 +145,7 @@
     return [
       item.language,
       item.provider,
-      ACTIVE.includes(item.status) ? counter : null,
+      ACTIVE.includes(item.status) ? counter : finishedCount(item),
       durationLabel(item),
       left
     ]
