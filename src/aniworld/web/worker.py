@@ -16,7 +16,7 @@ from ..logger import get_logger
 from ..models.common.common import progress_for_queue_item
 from ..models.common.download_control import download_pause
 from ..providers import normalize_url, resolve_provider
-from . import db, eta, library, paths, storage, webhook
+from . import db, eta, jellyfin, library, paths, storage, webhook
 from .media import mangafire_format
 
 logger = get_logger(__name__)
@@ -235,6 +235,30 @@ def _build_episode(url, extra, item, selected_path, shared=None):
     return provider, provider.episode_cls(**kwargs)
 
 
+# Where `shared` collects the folders an item's episodes were written to
+WRITTEN_FOLDERS = "written_folders"
+
+
+def _remember_folder(shared, episode):
+    """Note the series or movie folder a finished episode lies in, for Jellyfin."""
+    if shared is None or not jellyfin.enabled():
+        return
+    try:
+        folder = getattr(episode, "_base_folder", None)
+    except Exception as exc:
+        logger.info("Could not tell which folder %s went to: %s", episode, exc)
+        return
+    if folder:
+        with _shared_lock:
+            shared.setdefault(WRITTEN_FOLDERS, set()).add(str(folder))
+
+
+def _tell_jellyfin(status, shared):
+    """Let Jellyfin rescan the folders a completed item wrote to."""
+    if status == "completed":
+        jellyfin.folders_finished(shared.get(WRITTEN_FOLDERS, ()))
+
+
 def _captcha_hint(provider, error):
     """Kinox guards downloads with a captcha every visitor gets.
 
@@ -311,6 +335,7 @@ def _download_entry(queue_id, progress, entry, item, selected_path, shared=None)
             captcha._local.queue_id = None
         if run.transferred and _eta_enabled():
             eta.record_episode(item["provider"], time.monotonic() - started)
+        _remember_folder(shared, episode)
     except Exception as exc:
         captcha._local.queue_id = None
         # A force cancel kills the download on purpose. Whatever it raised
@@ -390,11 +415,17 @@ def _cancelled_while_paused(queue_id):
 
 def _process(item):
     """Download every episode of a queue item. Returns its final status."""
+    shared = {}
+    status = _download_item(item, shared)
+    _tell_jellyfin(status, shared)
+    return status
+
+
+def _download_item(item, shared):
     queue_id = item["id"]
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = _ItemErrors(item)
-    shared = {}
 
     if _refused_for_disk_space(item):
         return "failed"
@@ -462,8 +493,11 @@ class _Job:
     def finish(self):
         """Store the final status and return it."""
         if self.cancelled:
-            return _finish_cancelled(self.item, self.done, self.forced, self.errors)
-        return _finish(self.item, self.errors)
+            status = _finish_cancelled(self.item, self.done, self.forced, self.errors)
+        else:
+            status = _finish(self.item, self.errors)
+        _tell_jellyfin(status, self.shared)
+        return status
 
 
 class _EpisodeScheduler:

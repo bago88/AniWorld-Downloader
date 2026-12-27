@@ -26,7 +26,7 @@ from ..models.common.naming import (
     split_template_extension,
     unquote_template,
 )
-from . import paths, schedule, webhook
+from . import jellyfin, paths, schedule, webhook
 from .media import SITE_KEYS, SITE_LABELS, SITES_OFF_BY_DEFAULT, WORKING_PROVIDERS
 from .worker import MAX_PARALLEL_EPISODES, parallel_episode_count
 
@@ -62,6 +62,13 @@ WEBHOOK_KEYS = {
     "method": "ANIWORLD_WEBHOOK_METHOD",
     "headers": "ANIWORLD_WEBHOOK_HEADERS",
     "body": "ANIWORLD_WEBHOOK_BODY",
+}
+
+JELLYFIN_KEYS = {
+    "url": "ANIWORLD_JELLYFIN_URL",
+    "api_key": "ANIWORLD_JELLYFIN_API_KEY",
+    "user": "ANIWORLD_JELLYFIN_USER",
+    "path_map": "ANIWORLD_JELLYFIN_PATH_MAP",
 }
 
 _IP_LOOKUP_URLS = (
@@ -258,6 +265,11 @@ def missing_auto_scan_enabled():
 def recommendations_enabled():
     """A page suggesting AniWorld anime that are not in the library yet."""
     return _flag("ANIWORLD_RECOMMENDATIONS")
+
+
+def jellyfin_enabled():
+    """Tell Jellyfin about finished folders and read watched progress from it."""
+    return jellyfin.enabled()
 
 
 MISSING_RECHECK_DAYS = 7
@@ -528,6 +540,65 @@ def _collect_webhook(payload, updates):
 
 
 # ---------------------------------------------------------------------------
+# Jellyfin
+#
+# The API key is a secret like the webhook headers: it never goes back to the
+# browser, the page gets a placeholder. Written through to the .env as well.
+# ---------------------------------------------------------------------------
+def jellyfin_settings():
+    return {
+        "url": jellyfin.server_url(),
+        "api_key_set": bool(jellyfin.api_key()),
+        "user": jellyfin.username(),
+        "path_map": jellyfin.path_map_setting(),
+    }
+
+
+def _jellyfin_text(field, value):
+    if any(ch in value for ch in "\r\n\0"):
+        raise SettingsError(f"The Jellyfin {field} has to fit on one line")
+    if "${" in value:
+        raise SettingsError(
+            f"The Jellyfin {field} cannot contain ${{, "
+            "the .env would read it as a variable"
+        )
+    return value
+
+
+def _collect_jellyfin(payload, updates):
+    if not isinstance(payload, dict):
+        raise SettingsError("jellyfin_server must be an object")
+
+    if "url" in payload:
+        url = _jellyfin_text("URL", str(payload["url"]).strip().rstrip("/"))
+        if url:
+            try:
+                jellyfin.check_url(url)
+            except jellyfin.JellyfinError as exc:
+                raise SettingsError(str(exc)) from None
+        updates[JELLYFIN_KEYS["url"]] = url
+
+    if "api_key" in payload:
+        key = str(payload["api_key"]).strip()
+        # The UI echoes the placeholder back when the field was left alone
+        if key != SECRET_PLACEHOLDER:
+            updates[JELLYFIN_KEYS["api_key"]] = _jellyfin_text("API key", key)
+
+    if "user" in payload:
+        updates[JELLYFIN_KEYS["user"]] = _jellyfin_text(
+            "user", str(payload["user"]).strip()
+        )
+
+    if "path_map" in payload:
+        path_map = _jellyfin_text("path mapping", str(payload["path_map"]).strip())
+        try:
+            jellyfin.parse_path_map(path_map, strict=True)
+        except jellyfin.JellyfinError as exc:
+            raise SettingsError(str(exc)) from None
+        updates[JELLYFIN_KEYS["path_map"]] = path_map
+
+
+# ---------------------------------------------------------------------------
 # Read / write
 # ---------------------------------------------------------------------------
 HLS_CONCURRENCY_CHOICES = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32)
@@ -558,6 +629,7 @@ def read_settings():
         "missing_page": missing_page_enabled(),
         "missing_auto_scan": missing_auto_scan_enabled(),
         "recommendations": recommendations_enabled(),
+        "jellyfin": jellyfin_enabled(),
         "show_download_size": download_size_enabled(),
         "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
@@ -593,6 +665,7 @@ def read_settings():
         ],
         "discord": discord_settings(),
         "webhook": webhook_settings(),
+        "jellyfin_server": jellyfin_settings(),
     }
 
 
@@ -611,6 +684,7 @@ _BOOL_SETTINGS = {
     "missing_page": "ANIWORLD_MISSING_PAGE",
     "missing_auto_scan": "ANIWORLD_MISSING_AUTO_SCAN",
     "recommendations": "ANIWORLD_RECOMMENDATIONS",
+    "jellyfin": "ANIWORLD_JELLYFIN",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
@@ -757,6 +831,9 @@ def update_settings(data):
     if "webhook" in data:
         _collect_webhook(data["webhook"], updates)
 
+    if "jellyfin_server" in data:
+        _collect_jellyfin(data["jellyfin_server"], updates)
+
     rate_before = download_control.max_download_rate()
     for key, value in updates.items():
         os.environ[key] = value
@@ -766,6 +843,9 @@ def update_settings(data):
         _persist(updates, DISCORD_KEYS, "Discord")
     # Quoted, a header or body is full of spaces, quotes and "#"
     _persist(updates, WEBHOOK_KEYS, "webhook", quote=True)
+    _persist(updates, JELLYFIN_KEYS, "Jellyfin", quote=True)
+    if any(key in updates for key in (*JELLYFIN_KEYS.values(), "ANIWORLD_JELLYFIN")):
+        jellyfin.forget_cache()
 
     return discord_changed
 
@@ -920,6 +1000,15 @@ def _env_sections():
                 (WEBHOOK_KEYS["body"], webhook.webhook_body()),
             ],
         ),
+        (
+            "Jellyfin (the API key is not exported, it is already in your .env)",
+            [
+                ("ANIWORLD_JELLYFIN", _one_or_zero(jellyfin_enabled())),
+                (JELLYFIN_KEYS["url"], jellyfin.server_url()),
+                (JELLYFIN_KEYS["user"], jellyfin.username()),
+                (JELLYFIN_KEYS["path_map"], jellyfin.path_map_setting()),
+            ],
+        ),
     ]
 
 
@@ -948,8 +1037,8 @@ def export_env():
         "# they will be there again after a restart.",
         "#",
         "# Passwords and tokens are deliberately not in here: the Discord bot token,",
-        "# the webhook URL and headers, the OIDC client secret and any admin password",
-        "# stay where they are.",
+        "# the webhook URL and headers, the Jellyfin API key, the OIDC client secret",
+        "# and any admin password stay where they are.",
     ]
     for heading, entries in _env_sections():
         lines.append("")

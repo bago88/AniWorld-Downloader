@@ -125,6 +125,7 @@
     applyAutosyncSchedule(settings);
     applyDiscord(settings.discord || {});
     applyWebhook(settings.webhook || {});
+    applyJellyfin(settings.jellyfin_server || {});
   }
 
   /* ===== Simple toggles and selects ===== */
@@ -795,6 +796,74 @@
       }
     } catch (error) {
       showWebhookResult(error.message, "failed");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  /* ===== Jellyfin =====
+     The API key is kept back like the webhook headers: a placeholder stands
+     in for it and is sent back as it is when the field was left alone. */
+  function applyJellyfin(server) {
+    el("jellyfinUrl").value = server.url || "";
+    el("jellyfinApiKey").value = server.api_key_set ? SECRET_PLACEHOLDER : "";
+    el("jellyfinUser").value = server.user || "";
+    el("jellyfinPathMap").value = server.path_map || "";
+  }
+
+  function jellyfinPayload() {
+    return {
+      jellyfin_server: {
+        url: el("jellyfinUrl").value.trim(),
+        api_key: el("jellyfinApiKey").value.trim(),
+        user: el("jellyfinUser").value.trim(),
+        path_map: el("jellyfinPathMap").value.trim()
+      }
+    };
+  }
+
+  async function reloadJellyfin() {
+    try {
+      const settings = await apiFetch("/api/settings");
+      applyJellyfin(settings.jellyfin_server || {});
+    } catch (error) {
+      // the fields keep what was typed, nothing is lost
+    }
+  }
+
+  function showJellyfinResult(text, state, detail) {
+    const status = el("jellyfinStatus");
+    status.textContent = text;
+    status.className = text ? `status-pill status-${state}` : "status-pill";
+    const below = el("jellyfinTestDetail");
+    below.textContent = detail || "";
+    below.hidden = !detail;
+  }
+
+  el("saveJellyfinBtn").addEventListener("click", async () => {
+    showJellyfinResult("");
+    if (await save(jellyfinPayload())) reloadJellyfin();
+  });
+
+  // Saves first, so the test uses what is on screen
+  el("testJellyfinBtn").addEventListener("click", async () => {
+    const button = el("testJellyfinBtn");
+    showJellyfinResult("");
+    if (!(await save(jellyfinPayload()))) return;
+    reloadJellyfin();
+
+    button.disabled = true;
+    showJellyfinResult(t("settings.jellyfin.testing", "Connecting..."), "queued");
+    try {
+      const result = await apiSend("/api/jellyfin/test", "POST", {});
+      if (result.ok) {
+        const name = [result.server, result.version].filter(Boolean).join(" ");
+        showJellyfinResult(name || t("settings.jellyfin.connected", "Connected"), "completed");
+      } else {
+        showJellyfinResult(result.error, "failed", result.detail);
+      }
+    } catch (error) {
+      showJellyfinResult(error.message, "failed");
     } finally {
       button.disabled = false;
     }

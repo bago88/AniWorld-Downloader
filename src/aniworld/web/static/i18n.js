@@ -294,7 +294,7 @@
       "settings.export_hint":
         "Die meisten Einstellungen liegen nur im Arbeitsspeicher und fallen beim Neustart auf die Standardwerte zurück. Hier bekommst du eine .env-Datei mit dem, was gerade läuft, fertig zum Speichern unter dem oben genannten Pfad.",
       "settings.export_secrets":
-        "Passwörter und Tokens bleiben absichtlich draußen: der Discord-Token, URL und Header des Webhooks, das OIDC-Client-Secret und Admin-Passwörter bleiben, wo sie sind.",
+        "Passwörter und Tokens bleiben absichtlich draußen: der Discord-Token, URL und Header des Webhooks, der Jellyfin-API-Schlüssel, das OIDC-Client-Secret und Admin-Passwörter bleiben, wo sie sind.",
       "settings.export_button": ".env herunterladen",
       "settings.library": "Bibliothek",
       "settings.sites": "Seiten",
@@ -508,6 +508,21 @@
         "Wird in deiner .env gespeichert und bleibt so nach einem Neustart erhalten. Die Header enthalten meist einen Token und werden nach dem Speichern nie wieder angezeigt: Lass die Punkte stehen, um sie zu behalten, oder überschreibe sie, um sie zu ersetzen.",
       "settings.webhook.test": "Speichern und Test senden",
       "settings.webhook.sending": "Wird gesendet...",
+      "settings.jellyfin": "Jellyfin",
+      "settings.jellyfin.enabled": "Jellyfin über fertige Downloads informieren",
+      "settings.jellyfin.hint":
+        "Nach jedem fertigen Download scannt Jellyfin nur den Ordner dieser Serie oder dieses Films neu, so tauchen neue Folgen ohne kompletten Bibliotheks-Scan auf. Den Schaufortschritt des Benutzers unten können andere Seiten nutzen.",
+      "settings.jellyfin.url": "Server-URL",
+      "settings.jellyfin.api_key": "API-Schlüssel",
+      "settings.jellyfin.user": "Benutzer",
+      "settings.jellyfin.path_map": "Pfad-Zuordnung (optional)",
+      "settings.jellyfin.path_map_hint":
+        'Wenn Jellyfin die Downloads unter einem anderen Pfad sieht, trage jeden Ordner als "Pfad hier=Pfad in Jellyfin" ein, mehrere durch "|" getrennt. Pfade ohne Treffer werden unverändert gesendet.',
+      "settings.jellyfin.secret_hint":
+        "Wird in deiner .env gespeichert und bleibt so nach einem Neustart erhalten. Der API-Schlüssel (Jellyfin-Dashboard, API-Schlüssel) wird nach dem Speichern nie wieder angezeigt: Lass die Punkte stehen, um ihn zu behalten, oder überschreibe sie, um ihn zu ersetzen.",
+      "settings.jellyfin.test": "Speichern und Verbindung testen",
+      "settings.jellyfin.testing": "Verbinde...",
+      "settings.jellyfin.connected": "Verbunden",
       "settings.ip": "IP-Prüfung",
       "settings.ip_hint":
         "Prüfe das nach dem Verbinden oder Trennen eines VPN, um die ausgehende IP zu bestätigen.",

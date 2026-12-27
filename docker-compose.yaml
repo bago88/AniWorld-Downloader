@@ -129,6 +129,13 @@ services:
     #   ANIWORLD_WEBHOOK_HEADERS: ""
     #   ANIWORLD_WEBHOOK_BODY: ""
 
+    #   # Jellyfin: rescan finished folders, read watched progress
+    #   ANIWORLD_JELLYFIN: "0"
+    #   ANIWORLD_JELLYFIN_URL: ""  # e.g. http://jellyfin:8096
+    #   ANIWORLD_JELLYFIN_API_KEY: ""
+    #   ANIWORLD_JELLYFIN_USER: ""
+    #   ANIWORLD_JELLYFIN_PATH_MAP: ""  # /anime-library=/Daten/Serien/Anime|/filme-library=/Daten/Filme
+
     #   # Browser and CAPTCHA
     #   # Prefer a private env_file for actual site token values.
     #   ANIWORLD_ANIWORLD_REMEMBER_TOKEN: ""  # aniworld.to
