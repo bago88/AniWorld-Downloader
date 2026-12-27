@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}Recommendations - AniWorld Downloader{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-head">
+    <h1 data-i18n="rec.title">Recommendations</h1>
+    <button class="btn btn-ghost" id="recScan" data-i18n="rec.scan">Look again</button>
+  </div>
+  <p class="page-hint" data-i18n="rec.hint">
+    AniWorld anime that are not in your library yet and have at least one episode out, ranked by the genres of the
+    anime you already have. "Download" queues every episode that is out in the chosen language; Auto-Sync then picks
+    up new ones.
+  </p>
+  <div class="missing-status" id="recStatus"></div>
+  <div class="rec-taste" id="recTaste"></div>
+  <div id="recList"></div>
+
+  <details class="card missing-extra" id="recDismissed" hidden>
+    <summary><span data-i18n="rec.dismissed">Hidden series</span> (<span data-count></span>)</summary>
+    <div data-rows></div>
+  </details>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.HOME_URL = {{ url_for('pages.index') | tojson }};</script>
+<script src="{{ url_for('static', filename='recommendations.js') }}?v={{ app_version }}"></script>
+{% endblock %}

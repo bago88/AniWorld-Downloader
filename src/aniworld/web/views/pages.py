@@ -86,6 +86,7 @@ def _linked_series():
     links_on = (
         settings_store.queue_title_link_enabled()
         or settings_store.missing_page_enabled()
+        or settings_store.recommendations_enabled()
     )
     if raw is None or not links_on:
         return None
@@ -154,6 +155,13 @@ def missing():
     if not settings_store.missing_page_enabled():
         abort(404)
     return render_template("missing.html")
+
+
+@bp.route("/recommendations")
+def recommendations():
+    if not settings_store.recommendations_enabled():
+        abort(404)
+    return render_template("recommendations.html")
 
 
 @bp.route("/autosync")

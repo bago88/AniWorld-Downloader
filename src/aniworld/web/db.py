@@ -213,6 +213,27 @@ _TABLES = (
         PRIMARY KEY (folder, season)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS recommendation_meta (
+        series_url TEXT PRIMARY KEY,
+        fetched_at REAL NOT NULL,
+        data TEXT,
+        error TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS recommendation_dismissed (
+        series_url TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS recommendation_state (
+        key TEXT PRIMARY KEY,
+        value TEXT
+    )
+    """,
 )
 
 # Created after the migrations, since some cover columns that older databases lack.
@@ -1242,4 +1263,74 @@ def remove_missing_ignore(folder, season):
         conn.execute(
             "DELETE FROM missing_ignores WHERE folder = ? AND season = ?",
             (folder, season),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Recommendations page
+# ---------------------------------------------------------------------------
+def recommendation_metas():
+    """{series URL: {"fetched_at", "data", "error"}} of every series page read."""
+    with session() as conn:
+        rows = _rows(conn, "SELECT * FROM recommendation_meta")
+    for row in rows:
+        row["data"] = json.loads(row["data"]) if row["data"] else None
+    return {row["series_url"]: row for row in rows}
+
+
+def save_recommendation_meta(series_url, fetched_at, data=None, error=None):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO recommendation_meta (series_url, fetched_at, data, error) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(series_url) DO UPDATE SET "
+            "fetched_at = excluded.fetched_at, data = excluded.data, "
+            "error = excluded.error",
+            (
+                series_url,
+                fetched_at,
+                None if data is None else json.dumps(data),
+                error,
+            ),
+        )
+
+
+def recommendation_dismissals():
+    with session() as conn:
+        return _rows(
+            conn,
+            "SELECT series_url, title FROM recommendation_dismissed "
+            "ORDER BY title COLLATE NOCASE",
+        )
+
+
+def dismiss_recommendation(series_url, title=""):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO recommendation_dismissed (series_url, title) VALUES (?, ?) "
+            "ON CONFLICT(series_url) DO UPDATE SET title = excluded.title",
+            (series_url, title),
+        )
+
+
+def undismiss_recommendation(series_url):
+    with session() as conn:
+        conn.execute(
+            "DELETE FROM recommendation_dismissed WHERE series_url = ?", (series_url,)
+        )
+
+
+def get_recommendation_state(key):
+    with session() as conn:
+        row = conn.execute(
+            "SELECT value FROM recommendation_state WHERE key = ?", (key,)
+        ).fetchone()
+    return json.loads(row["value"]) if row and row["value"] else None
+
+
+def set_recommendation_state(key, value):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO recommendation_state (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value)),
         )

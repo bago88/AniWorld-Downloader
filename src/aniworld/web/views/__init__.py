@@ -14,6 +14,7 @@ from . import (
     api_media,
     api_missing,
     api_queue,
+    api_recommendations,
     api_settings,
     api_storage,
     pages,
@@ -66,6 +67,7 @@ def register_blueprints(app):
         api_autosync,
         api_keys,
         api_missing,
+        api_recommendations,
     ):
         module.register(api)
     app.register_blueprint(api)
