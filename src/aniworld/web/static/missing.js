@@ -188,6 +188,7 @@
         ? `<div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>`
         : "");
     scanAllBtn.disabled = scan.running;
+    document.getElementById("missingScanDue").disabled = scan.running;
   }
 
   const SECTIONS = [
@@ -227,7 +228,9 @@
       : message(
           data.scan.running
             ? t("missing.waiting", "Nothing found so far, the check is still running.")
-            : t("missing.none", "No series is missing an episode.")
+            : data.scan.finished_at
+              ? t("missing.none", "No series is missing an episode.")
+              : t("missing.never", "Not checked yet. Press \"Check now\".")
         );
     tabs.update(list);
     renderUnlinked();
@@ -399,7 +402,10 @@
   });
 
   scanAllBtn.addEventListener("click", () => scan({ all: true }));
+  document.getElementById("missingScanDue").addEventListener("click", () => scan({}));
 
+  // Nothing is checked on its own: the page shows the last result and follows
+  // a check that is already running
   list.innerHTML = message(t("common.loading", "Loading..."));
-  load().then(() => scan({}));
+  load().then(follow);
 })();

@@ -271,8 +271,10 @@
     renderStatus(data.scan);
     const html =
       data.sections.map(renderSiteSection).join("") + renderMovies(data.movies || [], data.scan.running);
-    list.innerHTML =
-      html ||
+    const never = !data.scan.running && !data.scan.finished_at;
+    list.innerHTML = never
+      ? message(t("rec.never", "Not looked yet. Press \"Look again\"."))
+      : html ||
       message(
         data.scan.running
           ? t("rec.waiting", "Nothing found so far, still looking.")
@@ -431,5 +433,5 @@
   scanBtn.addEventListener("click", () => scan(true));
 
   list.innerHTML = message(t("common.loading", "Loading..."));
-  load().then(() => scan(false));
+  load().then(follow);
 })();

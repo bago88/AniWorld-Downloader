@@ -257,7 +257,7 @@
         "Schlägt Anime (AniWorld), Serien (S.to) und Filme vor, die noch nicht in der Bibliothek sind. Anime und Serien mit verfügbarer Folge werden nach den Genres deiner vorhandenen sortiert. Geladen wird erst per Knopf.",
       "settings.watchlist": "Vormerken für Serien ohne Folge",
       "settings.watchlist_hint":
-        "Neue Serien ohne Folge bekommen auf der Empfehlungsseite und im Serien-Dialog einen Knopf „Vormerken“. Alle drei Stunden wird ihre Seite geprüft; sobald Folgen in der gewählten Sprache da sind, werden sie eingereiht, danach übernimmt Auto-Sync.",
+        "Neue Serien ohne Folge bekommen auf der Empfehlungsseite und im Serien-Dialog einen Knopf „Vormerken“. Alle zwei Tage wird ihre Seite geprüft; sobald Folgen in der gewählten Sprache da sind, werden sie eingereiht, danach übernimmt Auto-Sync.",
       "settings.quality_page": "Seite „Qualität“ anzeigen",
       "settings.quality_page_hint":
         "Listet Videos der Bibliothek unter der gewählten Auflösung, getrennt nach Anime, Serien und Filmen. Folgen von AniWorld und S.to lassen sich auf eine bessere Fassung prüfen und ersetzen; die alte Datei kommt in den Papierkorb (#recycle) oder bekommt die Endung .old-lowres.",
@@ -348,8 +348,12 @@
       "settings.day_sun": "So",
       "missing.title": "Fehlende Folgen",
       "missing.hint":
-        "Serien aus der Bibliothek, bei denen auf AniWorld oder S.to Folgen erschienen sind, die noch nicht auf der Platte liegen. Die Serien werden im Hintergrund nacheinander geprüft und das Ergebnis 6 Stunden behalten. Geladen wird erst, wenn du einen Knopf drückst.",
+        "Serien aus der Bibliothek, bei denen auf AniWorld oder S.to Folgen erschienen sind, die noch nicht auf der Platte liegen. Geprüft wird nur, wenn du „Jetzt prüfen“ (nur fällige Serien) oder „Alle neu prüfen“ drückst; die Serien werden dann im Hintergrund nacheinander abgefragt. Geladen wird erst, wenn du einen Knopf drückst.",
       "missing.check_all": "Alle neu prüfen",
+      "missing.check_due": "Jetzt prüfen",
+      "missing.never": "Noch nicht geprüft. Drück auf „Jetzt prüfen“.",
+      "rec.never": "Noch nicht gesucht. Drück auf „Neu suchen“; das liest einige Dutzend Seiten von AniWorld, S.to und den Filmseiten.",
+      "quality.never": "Noch nicht gescannt. Drück auf „Neu scannen“; das misst nur deine Dateien, ohne die Seiten abzufragen.",
       "missing.check": "Neu prüfen",
       "missing.checked": "geprüft {ago}",
       "missing.minutes_ago": "vor {m} Min.",
@@ -439,7 +443,7 @@
       "index.watch_hint": "Automatisch einreihen, sobald Folgen in dieser Sprache da sind",
       "rec.watched_toast": "Vorgemerkt",
       "rec.watchlist": "Vorgemerkt",
-      "rec.watchlist_hint": "Wird alle drei Stunden geprüft. Sobald Folgen in der gewählten Sprache da sind, werden sie eingereiht und die Serie verlässt die Liste.",
+      "rec.watchlist_hint": "Wird alle zwei Tage geprüft. Sobald Folgen in der gewählten Sprache da sind, werden sie eingereiht und die Serie verlässt die Liste.",
       "rec.watch_check": "Jetzt prüfen",
       "rec.watch_checking": "Vorgemerkte Serien werden im Hintergrund geprüft",
       "rec.watch_waiting": "Noch keine Folge",

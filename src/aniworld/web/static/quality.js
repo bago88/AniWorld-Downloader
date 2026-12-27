@@ -164,9 +164,11 @@
     series = data.series || [];
     renderStatus(data, data.min_height);
     list.innerHTML =
-      series.length || !data.scan.running
-        ? renderSections(data.min_height)
-        : message(t("quality.waiting", "Nothing found so far, the scan is still running."));
+      !data.scan.running && !data.scan.finished_at
+        ? message(t("quality.never", "Not scanned yet. Press \"Scan again\"."))
+        : series.length || !data.scan.running
+          ? renderSections(data.min_height)
+          : message(t("quality.waiting", "Nothing found so far, the scan is still running."));
     tabs.update(list);
     renderIgnored(data.ignored || []);
   }

@@ -402,7 +402,8 @@ def _entry(url, data, sources, weights, library_metas, language, queued):
     return {
         "series_url": url,
         "title": data["title"],
-        "poster": data["poster"],
+        # Through our proxy: the browser never talks to the site itself
+        "poster": media.proxy_image(data["poster"]),
         "year": data["year"],
         "rating": data["rating"],
         "description": data["description"],
@@ -475,7 +476,7 @@ def _movie_section(owned, dismissed):
         title = movie["title"]
         if title in owned or YEAR_SUFFIX.sub("", title) in owned:
             continue
-        movies.append(movie)
+        movies.append({**movie, "poster": media.proxy_image(movie.get("poster"))})
     return movies
 
 

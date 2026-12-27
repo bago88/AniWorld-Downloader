@@ -6,11 +6,14 @@
 <div class="container container-narrow">
   <div class="page-head">
     <h1 data-i18n="missing.title">Missing episodes</h1>
-    <button class="btn btn-ghost" id="missingScanAll" data-i18n="missing.check_all">Check all again</button>
+    <div class="page-head-actions">
+      <button class="btn btn-primary" id="missingScanDue" data-i18n="missing.check_due">Check now</button>
+      <button class="btn btn-ghost" id="missingScanAll" data-i18n="missing.check_all">Check all again</button>
+    </div>
   </div>
   <p class="page-hint" data-i18n="missing.hint">
-    Library series with episodes that are out on AniWorld or S.to but not on disk. Series are checked in the
-    background one at a time and the result is kept for 6 hours. Nothing is downloaded until you press a button.
+    Library series with episodes that are out on AniWorld or S.to but not on disk. Series are only checked when you
+    press "Check now" (series that are due) or "Check all again", one at a time in the background. Nothing is downloaded until you press a button.
   </p>
   <div class="page-tools" id="missingLanguage"></div>
   <div class="missing-status" id="missingStatus"></div>

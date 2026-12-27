@@ -20,7 +20,7 @@ from .settings_store import english_sub_disabled, watchlist_enabled
 
 logger = get_logger(__name__)
 
-CHECK_EVERY = 3 * 3600
+CHECK_EVERY = 48 * 3600
 FIRST_CHECK_DELAY = 120
 
 STATUS_WAITING = "waiting"

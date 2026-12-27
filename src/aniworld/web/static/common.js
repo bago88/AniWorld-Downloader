@@ -218,16 +218,22 @@ function pageTabs(host, page) {
   const storeKey = `aw-tab-${page}`;
   let active = localStorage.getItem(storeKey) || "";
   let root = null;
+  let built = "";
 
-  function moveThumb() {
+  function moveThumb(instant) {
     const thumb = host.querySelector(".segmented-thumb");
     const button = host.querySelector(".segmented-btn.active");
     if (!thumb || !button) return;
+    if (instant) thumb.style.transition = "none";
     thumb.style.width = `${button.offsetWidth}px`;
     thumb.style.transform = `translateX(${button.offsetLeft}px)`;
+    if (instant) {
+      void thumb.offsetWidth; // apply the position before the transition comes back
+      thumb.style.transition = "";
+    }
   }
 
-  function show() {
+  function show(instant) {
     document.body.dataset.site = TAB_SITE_COLOURS[active] || "aniworld";
     host.querySelectorAll("[data-tab]").forEach((button) => {
       button.classList.toggle("active", button.dataset.tab === active);
@@ -235,7 +241,7 @@ function pageTabs(host, page) {
     root.querySelectorAll("section[data-section]").forEach((section) => {
       section.hidden = section.dataset.section !== active;
     });
-    moveThumb();
+    moveThumb(instant);
   }
 
   function update(list) {
@@ -246,7 +252,7 @@ function pageTabs(host, page) {
     if (!sections.some((section) => section.dataset.section === active)) {
       active = sections[0].dataset.section;
     }
-    host.innerHTML =
+    const html =
       `<div class="segmented-track"><div class="segmented-thumb"></div>` +
       sections
         .map((section) => {
@@ -260,7 +266,14 @@ function pageTabs(host, page) {
         })
         .join("") +
       `</div>`;
-    show();
+    // A reload during a scan renders the same tabs again: keep the bar, or
+    // its thumb would slide in from the first tab every time
+    const rebuilt = html !== built;
+    if (rebuilt) {
+      host.innerHTML = html;
+      built = html;
+    }
+    show(rebuilt);
   }
 
   host.addEventListener("click", (event) => {

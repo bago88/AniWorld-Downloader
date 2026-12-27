@@ -773,3 +773,15 @@ def test_a_site_without_candidates_makes_the_scan_due(library, site):
     del candidates["series"]
     db.set_recommendation_state(recommendations.STATE_CANDIDATES, candidates)
     assert recommendations.request_scan() is True
+
+
+def test_posters_go_through_the_image_proxy(library, site):
+    recommendations.request_scan()
+    # The stub series pages carry no poster; give one
+    metas = db.recommendation_metas()
+    data = dict(metas[FRESH]["data"], poster="https://aniworld.to/media/fresh.jpg")
+    db.save_recommendation_meta(FRESH, time.time(), data)
+    fresh = _anime(recommendations.overview())["new"][0]
+    assert fresh["poster"].startswith("/api/proxy-image?url=https%3A%2F%2Faniworld.to")
+    movie = recommendations.overview()["movies"][0]
+    assert movie["poster"].startswith("/api/proxy-image?url=")
