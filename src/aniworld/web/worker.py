@@ -295,11 +295,15 @@ def _download_entry(queue_id, progress, entry, item, selected_path, shared=None)
     failure record to show.
     """
     from ..playwright import captcha
+    from . import quality
 
     url, extra = _episode_request(entry)
     provider = None
+    held = None
     try:
         db.update_queue_progress(queue_id, progress, url)
+        # Before the episode is built: it would find the old file and skip
+        held = quality.hold_for(entry, item)
         provider, episode = _build_episode(url, extra, item, selected_path, shared)
         # Tells the captcha module to stream its browser into this queue item
         captcha._local.queue_id = queue_id
@@ -311,8 +315,12 @@ def _download_entry(queue_id, progress, entry, item, selected_path, shared=None)
             captcha._local.queue_id = None
         if run.transferred and _eta_enabled():
             eta.record_episode(item["provider"], time.monotonic() - started)
+        if held:
+            held.finish(_episode_file(episode))
     except Exception as exc:
         captcha._local.queue_id = None
+        if held:
+            _put_back(held)
         # A force cancel kills the download on purpose. Whatever it raised
         # on the way down is the cancel, not a failure worth showing.
         if db.cancel_flags(queue_id)[1]:
@@ -325,6 +333,21 @@ def _download_entry(queue_id, progress, entry, item, selected_path, shared=None)
             failure["captcha_url"] = page_url(url)
         return url, failure
     return url, None
+
+
+def _episode_file(episode):
+    """Where the episode's file is now, None when that cannot be told."""
+    try:
+        return episode._episode_path
+    except Exception:
+        return None
+
+
+def _put_back(held):
+    try:
+        held.restore()
+    except OSError as exc:
+        logger.error("Could not put back %s: %s", held.held, exc)
 
 
 def _stored_errors(item):

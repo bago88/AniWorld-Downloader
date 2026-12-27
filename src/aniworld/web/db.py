@@ -234,6 +234,33 @@ _TABLES = (
         value TEXT
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS quality_files (
+        path TEXT PRIMARY KEY,
+        folder_key TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mtime_ns INTEGER NOT NULL,
+        height INTEGER,
+        probed_at REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS quality_checks (
+        path TEXT PRIMARY KEY,
+        episode_url TEXT NOT NULL,
+        language TEXT,
+        height INTEGER,
+        checked_at REAL NOT NULL,
+        error TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS quality_ignores (
+        folder_key TEXT PRIMARY KEY,
+        folder TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
 )
 
 # Created after the migrations, since some cover columns that older databases lack.
@@ -1334,3 +1361,100 @@ def set_recommendation_state(key, value):
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, json.dumps(value)),
         )
+
+
+# ---------------------------------------------------------------------------
+# Quality page
+# ---------------------------------------------------------------------------
+def quality_files():
+    """{path: row} of every video file whose height was read."""
+    with session() as conn:
+        rows = _rows(conn, "SELECT * FROM quality_files")
+    return {row["path"]: row for row in rows}
+
+
+def quality_file(path):
+    with session() as conn:
+        return _row(conn, "SELECT * FROM quality_files WHERE path = ?", (path,))
+
+
+def save_quality_file(path, folder_key, size, mtime_ns, height, probed_at):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO quality_files "
+            "(path, folder_key, size, mtime_ns, height, probed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET "
+            "folder_key = excluded.folder_key, size = excluded.size, "
+            "mtime_ns = excluded.mtime_ns, height = excluded.height, "
+            "probed_at = excluded.probed_at",
+            (path, folder_key, size, mtime_ns, height, probed_at),
+        )
+
+
+def forget_quality_files(paths):
+    with session() as conn:
+        conn.executemany(
+            "DELETE FROM quality_files WHERE path = ?", [(path,) for path in paths]
+        )
+        conn.executemany(
+            "DELETE FROM quality_checks WHERE path = ?", [(path,) for path in paths]
+        )
+
+
+def quality_checks():
+    with session() as conn:
+        rows = _rows(conn, "SELECT * FROM quality_checks")
+    return {row["path"]: row for row in rows}
+
+
+def save_quality_check(
+    path, episode_url, language, checked_at, height=None, error=None
+):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO quality_checks "
+            "(path, episode_url, language, height, checked_at, error) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET "
+            "episode_url = excluded.episode_url, language = excluded.language, "
+            "height = excluded.height, checked_at = excluded.checked_at, "
+            "error = excluded.error",
+            (path, episode_url, language, height, checked_at, error),
+        )
+
+
+def quality_ignores():
+    with session() as conn:
+        return _rows(
+            conn,
+            "SELECT folder_key, folder FROM quality_ignores "
+            "ORDER BY folder COLLATE NOCASE",
+        )
+
+
+def add_quality_ignore(folder_key, folder):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO quality_ignores (folder_key, folder) VALUES (?, ?) "
+            "ON CONFLICT(folder_key) DO UPDATE SET folder = excluded.folder",
+            (folder_key, folder),
+        )
+
+
+def remove_quality_ignore(folder_key):
+    with session() as conn:
+        conn.execute("DELETE FROM quality_ignores WHERE folder_key = ?", (folder_key,))
+
+
+def active_quality_replacements():
+    """Paths of the files that a waiting or running quality download replaces."""
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT episodes FROM download_queue "
+            "WHERE source = 'quality' AND status IN ('queued', 'running')"
+        ).fetchall()
+    return {
+        entry["replace"]
+        for row in rows
+        for entry in json.loads(row["episodes"])
+        if isinstance(entry, dict) and entry.get("replace")
+    }

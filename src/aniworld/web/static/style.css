@@ -3417,6 +3417,31 @@ body[data-modal="open"] .download-widget {
   font-weight: 400;
 }
 
+/* ===== Quality ===== */
+.quality-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quality-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 0.85rem;
+}
+
+.quality-file-name {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quality-file-check {
+  flex: 0 1 auto;
+}
+
 /* ===== Recommendations ===== */
 .rec-taste {
   display: flex;

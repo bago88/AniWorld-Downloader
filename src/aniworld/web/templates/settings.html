@@ -263,6 +263,22 @@
           </p>
 
           <label class="checkbox">
+            <input type="checkbox" id="qualityPage" data-setting="quality_page" data-reload="1" />
+            <span data-i18n="settings.quality_page">Show the quality page</span>
+          </label>
+          <div class="control-row" id="qualityMinHeightRow" hidden>
+            <label class="field field-compact">
+              <span data-i18n="settings.quality_min_height">Low resolution means below</span>
+              <select id="qualityMinHeight"></select>
+            </label>
+          </div>
+          <p class="hint" data-i18n="settings.quality_page_hint">
+            Lists library videos below the chosen resolution, split into anime, TV series and movies. Episodes from
+            AniWorld and S.to can be checked for a better copy and replaced; the old file goes to the recycle bin
+            (#recycle) or gets the suffix .old-lowres.
+          </p>
+
+          <label class="checkbox">
             <input type="checkbox" id="showDownloadSize" data-setting="show_download_size" />
             <span data-i18n="settings.show_download_size">Show the download size</span>
           </label>
