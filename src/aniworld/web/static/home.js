@@ -164,7 +164,9 @@
     })
       .then((data) => {
         state.loadedAt = Date.now();
-        renderCards(grid, data.results || []);
+        state.items = data.results || [];
+        renderCards(grid, rowItems(state));
+        updateMore(section, state);
       })
       .catch((error) => {
         grid.innerHTML = `
@@ -177,6 +179,83 @@
       });
     return state.pending;
   }
+
+  /* ===== "Load more" under a row =====
+     The row shows its own items first; each click appends at least MORE_STEP
+     entries that are not shown yet. A whole list (popular animes) is fetched
+     once, a paged one (new animes by year) a page at a time, following the
+     "next" each answer points to. */
+  const MORE_STEP = 30;
+
+  function moreBox(section) {
+    return section.querySelector("[data-more]");
+  }
+
+  function rowItems(state) {
+    const seen = new Set();
+    return state.items.concat(state.more || []).filter((item) => {
+      if (seen.has(item.url)) return false;
+      seen.add(item.url);
+      return true;
+    }).slice(0, state.items.length + (state.moreShown || 0));
+  }
+
+  function moreLeft(state, paged) {
+    if (!state.more) return true;
+    if (paged && state.cursor) return true;
+    return rowItems(state).length < rowItems({ ...state, moreShown: Infinity }).length;
+  }
+
+  function updateMore(section, state) {
+    const box = moreBox(section);
+    if (!box) return;
+    box.hidden = !state.items.length || !moreLeft(state, box.dataset.paged);
+  }
+
+  function moreUrl(box, cursor) {
+    const path = `/api/${box.dataset.more.replace(/_(all|more)$/, "/$1").replace(/_/g, "-")}`;
+    return cursor ? `${path}?year=${cursor.year}&page=${cursor.page}` : path;
+  }
+
+  async function fetchMore(box, state) {
+    if (!box.dataset.paged) {
+      if (!state.more) state.more = (await apiFetch(moreUrl(box))).results || [];
+      return;
+    }
+    // Pages overlap with the shelf, so keep reading until enough are new
+    const wanted = rowItems({ ...state, moreShown: Infinity }).length + MORE_STEP;
+    if (!state.more) {
+      state.more = [];
+      state.cursor = {};
+    }
+    while (state.cursor && rowItems({ ...state, moreShown: Infinity }).length < wanted) {
+      const data = await apiFetch(moreUrl(box, state.cursor.year ? state.cursor : null));
+      state.more = state.more.concat(data.results || []);
+      state.cursor = data.next;
+    }
+  }
+
+  async function loadMore(section, button) {
+    const state = browseState[section.dataset.row];
+    if (!state || !state.items) return;
+    const box = moreBox(section);
+    button.disabled = true;
+    try {
+      await fetchMore(box, state);
+      state.moreShown = (state.moreShown || 0) + MORE_STEP;
+      renderCards(section.querySelector(".browse-grid"), rowItems(state));
+      updateMore(section, state);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  browse.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-more] button");
+    if (button) loadMore(button.closest(".browse-section"), button);
+  });
 
   /* This has to stay the same rule as folder_matches_title on the server, or
      the badge on a card and the ticks inside it end up disagreeing. */

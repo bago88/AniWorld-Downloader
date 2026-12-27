@@ -30,6 +30,7 @@ from .models.aniworld_to.markup import attributes, class_content, text
 SEARCH_URL = "https://aniworld.to/suche"
 RANDOM_URL = "https://aniworld.to/random"
 NEW_EPISODES_URL = "https://aniworld.to/neue-episoden"
+POPULAR_URL = "https://aniworld.to/beliebte-animes"
 HOME_URL = "https://aniworld.to"
 MAX_PAGES = 15
 
@@ -668,6 +669,33 @@ def fetch_new_animes():
     if html is None:
         return None
     return _extract_aniworld_shelf(html, "v2-new-title")
+
+
+def fetch_all_popular_animes():
+    """Every anime on AniWorld's popular page, about 260, most popular first.
+
+    Returns None on error.
+    """
+    try:
+        response = GLOBAL_SESSION.get(POPULAR_URL, timeout=15)
+        response.raise_for_status()
+    except Exception as exc:
+        logger.error("Failed to fetch the popular animes page: %s", exc)
+        return None
+    return _parse_aniworld_cards(response.text)
+
+
+def fetch_year_animes(year, page=1):
+    """One page (30, alphabetical) of the animes AniWorld lists for a year."""
+    url = f"{HOME_URL}/jahr/{int(year)}"
+    if page > 1:
+        url = f"{url}?page={int(page)}"
+    response = GLOBAL_SESSION.get(url, timeout=15)
+    response.raise_for_status()
+    return {
+        "results": _parse_aniworld_cards(response.text),
+        "has_more": bool(re.search(r'<a\b[^>]*\brel="next"', response.text)),
+    }
 
 
 def fetch_popular_animes():

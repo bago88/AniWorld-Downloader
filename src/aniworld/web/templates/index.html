@@ -71,12 +71,22 @@
     <section class="browse-section" data-row="new_animes" data-sites="aniworld">
       <h2 class="browse-heading" data-i18n="browse.new_animes">New Animes</h2>
       <div class="browse-grid"></div>
+      {% if browse_more_enabled %}
+      <div class="genre-more" data-more="new_animes_more" data-paged="1" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
+      {% endif %}
     </section>
     {% endif %}
     {% if sites.aniworld %}
     <section class="browse-section" data-row="popular_animes" data-sites="aniworld">
       <h2 class="browse-heading" data-i18n="browse.popular_animes">Popular Animes</h2>
       <div class="browse-grid"></div>
+      {% if browse_more_enabled %}
+      <div class="genre-more" data-more="popular_animes_all" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
+      {% endif %}
     </section>
     {% endif %}
     {% if sites.sto %}

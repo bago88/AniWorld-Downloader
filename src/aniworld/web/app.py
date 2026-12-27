@@ -180,6 +180,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             "download_widget_enabled": settings_store.download_widget_enabled(),
             "download_controls_enabled": settings_store.download_controls_enabled(),
             "queue_title_link_enabled": settings_store.queue_title_link_enabled(),
+            "browse_more_enabled": settings_store.browse_more_enabled(),
             "github_url": "https://github.com/phoenixthrush/AniWorld-Downloader",
         }
 
