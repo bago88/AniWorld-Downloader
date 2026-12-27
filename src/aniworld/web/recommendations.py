@@ -70,6 +70,7 @@ YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)\s*$")
 STATE_CANDIDATES = "candidates"
 STATE_MOVIES = "movies"
 STATE_FINISHED_AT = "finished_at"
+STATE_STARTED_AT = "started_at"
 
 
 class RecommendationError(ValueError):
@@ -745,14 +746,31 @@ def scan_status():
         }
 
 
-def request_scan(force=False):
-    """Start a scan unless one runs or the last one is recent enough."""
+def _last_scan_complete():
+    """The last scan finished recently and covered every site switched on now.
+
+    A scan cut short by a restart never records its end, and a site switched
+    on later (or added by an update) has no candidates yet: both are due.
+    """
     finished_at = db.get_recommendation_state(STATE_FINISHED_AT)
+    if not finished_at or time.time() - finished_at >= SCAN_MAX_AGE:
+        return False
+    started_at = db.get_recommendation_state(STATE_STARTED_AT)
+    if started_at and started_at > finished_at:
+        return False
+    candidates = db.get_recommendation_state(STATE_CANDIDATES) or {}
+    if any(site.key not in candidates for site in active_sites()):
+        return False
+    return db.get_recommendation_state(STATE_MOVIES) is not None
+
+
+def request_scan(force=False):
+    """Start a scan unless one runs or the last one is recent and complete."""
+    complete = _last_scan_complete()
     with _scan.lock:
         if _scan.running:
             return None
-        recent = finished_at and time.time() - finished_at < SCAN_MAX_AGE
-        if recent and not force:
+        if complete and not force:
             return None
         _scan.running = True
         _scan.phase = "library"
@@ -819,6 +837,7 @@ def _scan_site(site, linked, candidates):
 
 def run_scan():
     started = time.monotonic()
+    db.set_recommendation_state(STATE_STARTED_AT, time.time())
     try:
         _copies, linked = library_series()
         candidates = db.get_recommendation_state(STATE_CANDIDATES) or {}

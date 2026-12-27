@@ -4,6 +4,7 @@ The site is never contacted: series pages and AniWorld's lists are stand-ins
 that count how often they are read, and the scan runs in the test's thread.
 """
 
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -747,3 +748,28 @@ def test_jellyfin_progress_is_read_per_library_folder(library, site, monkeypatch
 def test_without_jellyfin_every_series_counts_fully(library, site):
     _copies, linked = recommendations.library_series()
     assert recommendations.watched_weights(linked["anime"], {}) == {}
+
+
+# ---------------------------------------------------------------------------
+# When a scan is due
+# ---------------------------------------------------------------------------
+def test_a_recent_complete_scan_is_not_repeated(library, site):
+    recommendations.request_scan()
+    site.fetched.clear()
+    assert recommendations.request_scan() is None
+    assert site.fetched == []
+
+
+def test_a_scan_cut_short_by_a_restart_runs_again(library, site):
+    recommendations.request_scan()
+    # A later scan started but the container went down before it finished
+    db.set_recommendation_state(recommendations.STATE_STARTED_AT, time.time() + 1)
+    assert recommendations.request_scan() is True
+
+
+def test_a_site_without_candidates_makes_the_scan_due(library, site):
+    recommendations.request_scan()
+    candidates = db.get_recommendation_state(recommendations.STATE_CANDIDATES)
+    del candidates["series"]
+    db.set_recommendation_state(recommendations.STATE_CANDIDATES, candidates)
+    assert recommendations.request_scan() is True
