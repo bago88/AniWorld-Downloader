@@ -38,6 +38,8 @@ services:
     #   ANIWORLD_MISSING_RECHECK_DAYS: "7"  # Ask the site again after this many days
     #   ANIWORLD_RECOMMENDATIONS: "0"  # Page suggesting anime, series and movies not in the library
     #   ANIWORLD_WATCHLIST: "0"  # Queue watched series once their first episode is out
+    #   ANIWORLD_QUALITY_PAGE: "0"  # Page listing low resolution videos, with better copies to fetch
+    #   ANIWORLD_QUALITY_MIN_HEIGHT: "720"  # Videos with fewer lines count as low resolution
     #   ANIWORLD_QUEUE_ETA: "0"  # Estimated time left for the download and the queue
 
     #   # Web UI sites

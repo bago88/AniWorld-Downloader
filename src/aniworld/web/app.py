@@ -188,6 +188,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             "missing_page_enabled": settings_store.missing_page_enabled(),
             "recommendations_enabled": settings_store.recommendations_enabled(),
             "watchlist_enabled": settings_store.watchlist_enabled(),
+            "quality_page_enabled": settings_store.quality_page_enabled(),
             "download_widget_enabled": settings_store.download_widget_enabled(),
             "download_controls_enabled": settings_store.download_controls_enabled(),
             "queue_title_link_enabled": settings_store.queue_title_link_enabled(),

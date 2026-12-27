@@ -167,6 +167,19 @@ def recommendations():
     )
 
 
+# Where the quality page searches for a better copy of a film
+MOVIE_SEARCH_SITES = ("filmpalast", "megakino", "moflix", "kinox", "filmo")
+
+
+@bp.route("/quality")
+def quality():
+    if not settings_store.quality_page_enabled():
+        abort(404)
+    sites = settings_store.enabled_sites()
+    movie_site = next((site for site in MOVIE_SEARCH_SITES if sites.get(site)), None)
+    return render_template("quality.html", movie_search_site=movie_site)
+
+
 @bp.route("/autosync")
 def autosync():
     if not settings_store.autosync_enabled():

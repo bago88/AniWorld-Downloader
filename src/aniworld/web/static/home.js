@@ -1099,7 +1099,22 @@
     return true;
   }
 
+  // The quality page searches for a better copy of a film as /?q=...&site=...
+  function openLinkedSearch() {
+    const params = new URLSearchParams(location.search);
+    const keyword = (params.get("q") || "").trim();
+    if (!keyword) return false;
+    const site = siteButtons.some((btn) => btn.dataset.site === params.get("site"))
+      ? params.get("site")
+      : firstSite();
+    history.replaceState(null, "", location.pathname);
+    switchSite(site);
+    searchInput.value = keyword;
+    doSearch();
+    return true;
+  }
+
   loadDownloadedFolders().then(() => {
-    if (!openLinkedSeries()) switchSite(firstSite());
+    if (!openLinkedSeries() && !openLinkedSearch()) switchSite(firstSite());
   });
 })();

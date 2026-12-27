@@ -277,6 +277,25 @@ def jellyfin_enabled():
     return jellyfin.enabled()
 
 
+def quality_page_enabled():
+    """A page listing library videos below a resolution, with better copies to fetch."""
+    return _flag("ANIWORLD_QUALITY_PAGE")
+
+
+QUALITY_MIN_HEIGHT = 720
+QUALITY_HEIGHT_RANGE = (144, 4320)
+
+
+def quality_min_height():
+    """Videos lower than this many lines show up on the quality page."""
+    try:
+        height = int(os.environ.get("ANIWORLD_QUALITY_MIN_HEIGHT", ""))
+    except ValueError:
+        return QUALITY_MIN_HEIGHT
+    low, high = QUALITY_HEIGHT_RANGE
+    return min(max(height, low), high)
+
+
 MISSING_RECHECK_DAYS = 7
 
 
@@ -636,6 +655,8 @@ def read_settings():
         "recommendations": recommendations_enabled(),
         "watchlist": watchlist_enabled(),
         "jellyfin": jellyfin_enabled(),
+        "quality_page": quality_page_enabled(),
+        "quality_min_height": quality_min_height(),
         "show_download_size": download_size_enabled(),
         "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
@@ -692,6 +713,7 @@ _BOOL_SETTINGS = {
     "recommendations": "ANIWORLD_RECOMMENDATIONS",
     "watchlist": "ANIWORLD_WATCHLIST",
     "jellyfin": "ANIWORLD_JELLYFIN",
+    "quality_page": "ANIWORLD_QUALITY_PAGE",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
@@ -812,6 +834,16 @@ def update_settings(data):
             )
         updates["ANIWORLD_HLS_CONCURRENCY"] = str(count)
 
+    if "quality_min_height" in data:
+        try:
+            height = int(data["quality_min_height"])
+        except (TypeError, ValueError):
+            raise SettingsError("Invalid quality_min_height") from None
+        low, high = QUALITY_HEIGHT_RANGE
+        if not low <= height <= high:
+            raise SettingsError(f"quality_min_height must be between {low} and {high}")
+        updates["ANIWORLD_QUALITY_MIN_HEIGHT"] = str(height)
+
     if "max_download_rate" in data:
         try:
             rate = download_control.parse_rate(data["max_download_rate"])
@@ -910,6 +942,8 @@ def _env_sections():
                     _one_or_zero(recommendations_enabled()),
                 ),
                 ("ANIWORLD_WATCHLIST", _one_or_zero(watchlist_enabled())),
+                ("ANIWORLD_QUALITY_PAGE", _one_or_zero(quality_page_enabled())),
+                ("ANIWORLD_QUALITY_MIN_HEIGHT", str(quality_min_height())),
                 (
                     "ANIWORLD_DOWNLOAD_CONTROLS",
                     _one_or_zero(download_controls_enabled()),

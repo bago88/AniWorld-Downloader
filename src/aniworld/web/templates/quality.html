@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Quality - AniWorld Downloader{% endblock %}
+
+{% block content %}
+<div class="container container-narrow">
+  <div class="page-head">
+    <h1 data-i18n="quality.title">Quality</h1>
+    <button class="btn btn-ghost" id="qualityScan" data-i18n="quality.scan">Scan again</button>
+  </div>
+  <p class="page-hint" data-i18n="quality.hint">
+    Library videos below the resolution set in the settings. For episodes from AniWorld or S.to you can check which
+    resolution the site has and download a better copy; the old file then goes to the recycle bin of its share
+    (#recycle), or gets the suffix .old-lowres. Nothing is deleted.
+  </p>
+  <div class="missing-status" id="qualityStatus"></div>
+  <div class="library-tree" id="qualityList"></div>
+
+  <details class="card missing-extra" id="qualityIgnored" hidden>
+    <summary><span data-i18n="quality.ignored">Ignored folders</span> (<span data-count></span>)</summary>
+    <div data-rows></div>
+  </details>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.HOME_URL = {{ url_for('pages.index') | tojson }};
+  window.MOVIE_SEARCH_SITE = {{ movie_search_site | tojson }};
+</script>
+<script src="{{ url_for('static', filename='quality.js') }}?v={{ app_version }}"></script>
+{% endblock %}

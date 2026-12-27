@@ -115,6 +115,11 @@
       box.checked = Boolean(settings[box.dataset.setting]);
     });
     el("maxDownloadRateRow").hidden = !settings.download_controls;
+    el("qualityMinHeightRow").hidden = !settings.quality_page;
+    const minHeight = el("qualityMinHeight");
+    const heights = [...new Set([480, 576, 720, 1080, settings.quality_min_height])].sort((a, b) => a - b);
+    minHeight.replaceChildren(...heights.map((height) => new Option(`${height}p`, String(height))));
+    minHeight.value = String(settings.quality_min_height);
     el("maxDownloadRate").value = settings.max_download_rate ? String(settings.max_download_rate) : "";
 
     showPathPreview(settings.path_preview);
@@ -201,6 +206,10 @@
 
   el("hlsConcurrency").addEventListener("change", () => {
     save({ hls_concurrency: Number(el("hlsConcurrency").value) });
+  });
+
+  el("qualityMinHeight").addEventListener("change", () => {
+    save({ quality_min_height: Number(el("qualityMinHeight").value) });
   });
 
   el("maxDownloadRate").addEventListener("change", () => {

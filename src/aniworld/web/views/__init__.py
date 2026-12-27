@@ -13,6 +13,7 @@ from . import (
     api_library,
     api_media,
     api_missing,
+    api_quality,
     api_queue,
     api_recommendations,
     api_settings,
@@ -69,6 +70,7 @@ def register_blueprints(app):
         api_keys,
         api_missing,
         api_recommendations,
+        api_quality,
     ):
         module.register(api)
     app.register_blueprint(api)
