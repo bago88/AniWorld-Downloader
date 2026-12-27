@@ -688,3 +688,58 @@ def test_a_body_that_is_not_an_object_is_refused_cleanly(client, enabled, path):
 def test_a_language_that_is_not_text_is_refused(client, enabled):
     response = client.post("/api/missing/queue", json={"key": "k", "language": ["x"]})
     assert response.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Only elsewhere: more episodes out by Jellyfin's data than the sites offer
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def aired(monkeypatch):
+    from aniworld.web import jellyfin
+
+    known = {}
+    monkeypatch.setattr(jellyfin, "aired_episodes", lambda: dict(known))
+    return known
+
+
+def test_series_the_sites_lack_in_german_show_only_elsewhere(
+    library, site, downloads, aired
+):
+    _put_files(downloads / "Lonely (2019)", 1, 1, 2)
+    # Counted, not matched: three seasons on disk for one long TMDB season
+    _put_files(downloads / "Long (2016)", 1, 1, 2)
+    _put_files(downloads / "Long (2016)", 2, 1, 2)
+    aired.update(
+        {
+            FOLDER: {"title": "Example", "aired": 20},
+            "Lonely (2019)": {"title": "Lonely", "aired": 5},
+            "Long (2016)": {"title": "Long", "aired": 4},
+        }
+    )
+    missing.request_scan()
+    rows = missing.overview()["elsewhere"]
+
+    # Example is offered in German on AniWorld, so it stays in its own tab
+    assert [row["title"] for row in rows] == ["Lonely"]
+    assert rows[0]["missing"] == 3
+    assert (rows[0]["on_disk"], rows[0]["aired"]) == (2, 5)
+    assert rows[0]["series_url"] == ""
+
+
+def test_a_series_out_only_in_english_on_the_site_shows_elsewhere(library, site, aired):
+    site.catalogue[SERIES] = lambda: SimpleNamespace(
+        title="Example",
+        seasons=[
+            _season(1, [(1, ["German Dub"]), (2, ["German Dub"]), (3, ["English Sub"])])
+        ],
+    )
+    aired[FOLDER] = {"title": "Example", "aired": 3}
+    missing.request_scan()
+    row = missing.overview()["elsewhere"][0]
+    assert row["series_url"] == SERIES
+    assert row["other_languages"] == ["English Sub"]
+
+
+def test_nothing_shows_elsewhere_without_jellyfin(library, site):
+    missing.request_scan()
+    assert missing.overview()["elsewhere"] == []

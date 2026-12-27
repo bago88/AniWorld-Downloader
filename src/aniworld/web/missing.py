@@ -397,6 +397,54 @@ def _series_entry(copy, url, check, ignored, queued_urls):
     return entry
 
 
+GERMAN_LANGUAGES = ("German Sub", "German Dub")
+
+
+def _elsewhere(copies, links, entries):
+    """Series with more episodes out (by Jellyfin's TMDB/TVDB data) than on
+    disk, where AniWorld and S.to offer none of them in German.
+
+    Episodes are counted, not matched by number: the sites and TMDB often
+    split the same episodes into different seasons.
+    """
+    from . import jellyfin
+
+    aired = jellyfin.aired_episodes()
+    if not aired:
+        return []
+    by_key = {entry["key"]: entry for entry in entries}
+    found = []
+    for copy in copies:
+        known = aired.get(copy.name)
+        if not known:
+            continue
+        entry = by_key.get(copy.key)
+        languages = (entry or {}).get("languages") or {}
+        if any(languages.get(label) for label in GERMAN_LANGUAGES):
+            continue
+        on_disk = sum(1 for season, _ in episodes_on_disk(copy) if season)
+        gap = known["aired"] - on_disk
+        if gap <= 0:
+            continue
+        found.append(
+            {
+                "key": copy.key,
+                "folder": copy.name,
+                "location": copy.location,
+                "title": known["title"],
+                "aired": known["aired"],
+                "on_disk": on_disk,
+                "missing": gap,
+                "series_url": links[copy.key][0] if copy.key in links else "",
+                "other_languages": sorted(
+                    label for label, count in languages.items() if count
+                ),
+            }
+        )
+    found.sort(key=lambda row: row["title"].lower())
+    return found
+
+
 def overview():
     copies = library_copies()
     links = linked_series(copies)
@@ -405,7 +453,7 @@ def overview():
     queued_urls = db.active_series_urls()
     now = time.time()
 
-    series, unlinked, unchecked = [], [], 0
+    series, unlinked, unchecked, checked = [], [], 0, []
     for copy in copies:
         if copy.key not in links:
             unlinked.append(
@@ -421,6 +469,7 @@ def overview():
             copy, url, check, ignored.get(copy.name, set()), queued_urls
         )
         entry["stale"] = _is_stale(check, url, now)
+        checked.append(entry)
         if entry["error"] or entry["missing"]:
             series.append(entry)
 
@@ -428,6 +477,7 @@ def overview():
     return {
         "series": series,
         "unlinked": unlinked,
+        "elsewhere": _elsewhere(copies, links, checked),
         "ignored": db.missing_ignores(),
         "counts": {
             "folders": len(copies),

@@ -17,6 +17,7 @@
 
   let series = [];
   let unlinked = [];
+  let elsewhere = [];
   let pollTimer = null;
   let lastReload = 0;
   let lastDone = -1;
@@ -218,14 +219,55 @@
     }).join("");
   }
 
+  // Opens the site's search page in a new tab; loading is done by hand there
+  function animeLoadsSearch(title) {
+    return `https://www.anime-loads.org/search?q=${encodeURIComponent(title)}`;
+  }
+
+  function renderElsewhereRow(row) {
+    const others = row.other_languages.length
+      ? ` · ${t("missing.elsewhere_only", "on the sites only in {langs}", { langs: row.other_languages.join(", ") })}`
+      : "";
+    const open = row.series_url
+      ? `<a class="btn btn-ghost" href="${esc(detailsLink(row.series_url))}">${esc(t("missing.details", "Details"))}</a>`
+      : "";
+    return `
+      <div class="library-node missing-series">
+        <div class="missing-head">
+          <div>
+            <div class="library-name">${esc(row.title)}</div>
+            <div class="library-sub">${esc(row.location)} / ${esc(row.folder)}${esc(others)}</div>
+          </div>
+          <div class="missing-count">${esc(t("missing.elsewhere_counts", "{missing} missing: {on_disk} of {aired} on disk", row))}</div>
+        </div>
+        <div class="missing-actions">
+          <a class="btn btn-primary" href="${esc(animeLoadsSearch(row.title))}" target="_blank" rel="noopener noreferrer">${esc(t("missing.elsewhere_search", "Search anime-loads"))}</a>
+          ${open}
+        </div>
+      </div>`;
+  }
+
+  function renderElsewhere() {
+    if (!elsewhere.length) return "";
+    return `
+      <section class="missing-section" data-section="elsewhere" data-count="${elsewhere.length}">
+        <h2 class="missing-section-title">${esc(t("missing.section_elsewhere", "Only elsewhere"))} <span class="missing-section-count">${elsewhere.length}</span></h2>
+        <p class="hint">${esc(t("missing.elsewhere_hint", "Jellyfin knows more episodes from TMDB/TVDB than are on disk, and AniWorld and S.to have none of them in German. Episodes out for less than two weeks are left out."))}</p>
+        ${elsewhere.map(renderElsewhereRow).join("")}
+      </section>`;
+  }
+
   function render(data) {
     lastData = data;
     series = data.series || [];
     unlinked = data.unlinked || [];
+    elsewhere = data.elsewhere || [];
     renderStatus(data.scan, data.counts);
     list.innerHTML = series.length
-      ? renderSections()
-      : message(
+      ? renderSections() + renderElsewhere()
+      : elsewhere.length
+        ? renderElsewhere()
+        : message(
           data.scan.running
             ? t("missing.waiting", "Nothing found so far, the check is still running.")
             : data.scan.finished_at

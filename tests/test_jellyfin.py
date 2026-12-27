@@ -616,3 +616,68 @@ def test_library_movies_are_empty_while_jellyfin_is_off(server, monkeypatch):
     monkeypatch.delenv("ANIWORLD_JELLYFIN", raising=False)
     assert jellyfin.library_movies() == []
     assert len(server) == 0
+
+
+# ---------------------------------------------------------------------------
+# Episodes out per series, for the "only elsewhere" list
+# ---------------------------------------------------------------------------
+class EpisodeServer(Server):
+    def reply(self, method, url, **kwargs):
+        self.append({"method": method, "url": url, **kwargs})
+        if "/Users?" in url or url.endswith("/Users"):
+            return USERS
+        if "IncludeItemTypes=Series" in url:
+            return FakeResponse(
+                payload={
+                    "Items": [
+                        {
+                            "Id": "s1",
+                            "Name": "Heat Show",
+                            "Path": "/Daten/Serien/Anime/Heat Show (2020)",
+                        }
+                    ]
+                }
+            )
+        if "IsMissing=false" in url:
+            return FakeResponse(
+                payload={
+                    "Items": [
+                        {"SeriesId": "s1", "ParentIndexNumber": 1},
+                        {"SeriesId": "s1", "ParentIndexNumber": 1},
+                        {"SeriesId": "s1", "ParentIndexNumber": 0},
+                    ]
+                }
+            )
+        return FakeResponse(
+            payload={
+                "Items": [
+                    {
+                        "SeriesId": "s1",
+                        "ParentIndexNumber": 1,
+                        "PremiereDate": "2020-01-01T00:00:00Z",
+                    },
+                    # Out only days ago: the sites are a little behind
+                    {
+                        "SeriesId": "s1",
+                        "ParentIndexNumber": 1,
+                        "PremiereDate": "2999-01-01T00:00:00Z",
+                    },
+                ]
+            }
+        )
+
+
+def test_aired_episodes_count_regular_episodes_out_long_enough(configured, monkeypatch):
+    fake = EpisodeServer()
+    monkeypatch.setattr(jellyfin.niquests, "request", fake.reply)
+    assert jellyfin.aired_episodes() == {
+        "Heat Show (2020)": {"title": "Heat Show", "aired": 3}
+    }
+    jellyfin.aired_episodes()
+    assert len([r for r in fake if "Episode" in r["url"]]) == 2, "cached"
+
+
+def test_aired_episodes_are_empty_while_jellyfin_is_off(server, monkeypatch):
+    monkeypatch.delenv("ANIWORLD_JELLYFIN", raising=False)
+    assert jellyfin.aired_episodes() == {}
+    assert len(server) == 0

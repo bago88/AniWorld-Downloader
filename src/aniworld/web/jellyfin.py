@@ -44,6 +44,9 @@ _cache_lock = threading.Lock()
 _user_ids = {}
 _progress_cache = {}
 _movies_cache = {}
+_aired_cache = {}
+# Episodes out for fewer days are left out: the sites get them a little later
+AIRED_GRACE_DAYS = 14
 
 
 class JellyfinError(ValueError):
@@ -347,8 +350,75 @@ def library_movies():
         movies, lifetime = [], FAILED_PROGRESS_SECONDS
     with _cache_lock:
         _movies_cache.clear()
+        _aired_cache.clear()
         _movies_cache[key] = (now + lifetime, movies)
     return list(movies)
+
+
+def _episodes(user_id, missing):
+    response = _request(
+        "GET",
+        f"/Users/{user_id}/Items?IncludeItemTypes=Episode&Recursive=true"
+        f"&IsMissing={'true' if missing else 'false'}&IsUnaired=false"
+        "&Fields=SeriesId,ParentIndexNumber,PremiereDate"
+        "&EnableImages=false&EnableUserData=false",
+    )
+    return (response.json() or {}).get("Items") or []
+
+
+def _fetch_aired():
+    user_id = quote(str(_user_id()), safe="")
+    cutoff = time.strftime(
+        "%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - AIRED_GRACE_DAYS * 86400)
+    )
+    counts = {}
+    for missing in (False, True):
+        for item in _episodes(user_id, missing):
+            # Specials are numbered too differently to compare
+            if not item.get("ParentIndexNumber"):
+                continue
+            if missing and not (item.get("PremiereDate") or "9") < cutoff:
+                continue
+            counts[item.get("SeriesId")] = counts.get(item.get("SeriesId"), 0) + 1
+    response = _request(
+        "GET",
+        f"/Users/{user_id}/Items?IncludeItemTypes=Series&Recursive=true&Fields=Path"
+        "&EnableImages=false&EnableUserData=false",
+    )
+    aired = {}
+    for item in (response.json() or {}).get("Items") or []:
+        name = _folder_name({**item, "Path": from_jellyfin_path(item.get("Path", ""))})
+        if name and counts.get(item.get("Id")):
+            aired[name] = {
+                "title": item.get("Name") or name,
+                "aired": counts[item["Id"]],
+            }
+    return aired
+
+
+def aired_episodes():
+    """{folder name: {title, aired}}: how many regular episodes of each series
+    were out at least AIRED_GRACE_DAYS ago, as Jellyfin knows from TMDB/TVDB.
+
+    Empty when the integration is off or the server is unreachable. Never raises.
+    """
+    if not enabled() or not server_url() or not api_key() or not username():
+        return {}
+    key = _config_key()
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _aired_cache.get(key)
+        if cached and cached[0] > now:
+            return dict(cached[1])
+    try:
+        aired, lifetime = _fetch_aired(), PROGRESS_SECONDS
+    except Exception as exc:
+        logger.warning("Could not read episodes from Jellyfin: %s", _redact(str(exc)))
+        aired, lifetime = {}, FAILED_PROGRESS_SECONDS
+    with _cache_lock:
+        _aired_cache.clear()
+        _aired_cache[key] = (now + lifetime, aired)
+    return dict(aired)
 
 
 def forget_cache():
