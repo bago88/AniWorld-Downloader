@@ -294,6 +294,10 @@
     return decodeEntities(value || "")
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
+      // sites mark a version in the title: "John Wick Kapitel 3 *ENGLISH*"
+      .replace(/\*[^*]*\*/g, "")
+      // hand-named libraries write "Title: Subtitle" as "Title - Subtitle"
+      .replace(/\s+[-\u2013\u2014]\s+(?=[^\d(\[{])/g, " ")
       // the downloader strips these from folder names
       .replace(/[<>:"/\\|?*]/g, "")
       .toLowerCase()

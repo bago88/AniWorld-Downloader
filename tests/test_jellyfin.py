@@ -690,3 +690,28 @@ def test_aired_episodes_are_empty_while_jellyfin_is_off(server, monkeypatch):
     monkeypatch.delenv("ANIWORLD_JELLYFIN", raising=False)
     assert jellyfin.aired_episodes() == {}
     assert len(server) == 0
+
+
+TITLES = FakeResponse(
+    payload={
+        "Items": [
+            {"Name": "Overgeared", "OriginalTitle": "Tempal", "Type": "Series"},
+            {"Name": "Heat", "OriginalTitle": "Heat", "Type": "Movie"},
+            {"Name": "", "Type": "Movie"},
+        ]
+    }
+)
+
+
+def test_library_titles_hold_names_and_original_titles(server, configured):
+    server.answers["/Users/u7/Items"] = TITLES
+    server.answers["/Users"] = USERS
+    assert jellyfin.library_titles() == ["Heat", "Overgeared", "Tempal"]
+    assert "IncludeItemTypes=Movie,Series&" in server[-1]["url"]
+    jellyfin.library_titles()
+    assert len([r for r in server if "/Items" in r["url"]]) == 1, "cached"
+
+
+def test_library_titles_are_empty_while_jellyfin_is_off(server, monkeypatch):
+    monkeypatch.setenv("ANIWORLD_JELLYFIN", "0")
+    assert jellyfin.library_titles() == []

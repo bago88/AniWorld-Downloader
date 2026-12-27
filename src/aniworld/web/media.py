@@ -204,6 +204,11 @@ EPISODE_RE = EPISODE_FILE_RE
 # clean_title strips these from a folder name, so a title still carrying them
 # would never match its own folder. A test keeps the two lists in step.
 FOLDER_UNSAFE = re.compile(r'[<>:"/\\|?*]')
+# Hand-named libraries turn "Title: Subtitle" into "Title - Subtitle". A
+# spaced dash before a year or bracket stays: that is template decoration.
+# Sites mark a version in the title: "John Wick Kapitel 3 *ENGLISH*"
+SITE_TAG = re.compile(r"\*[^*]*\*")
+SPACED_DASH = re.compile(r"\s+[-\u2013\u2014]\s+(?=[^\d(\[{])")
 
 # The same title reads back with straight or curly quotes depending on where
 # it came from, "Ao-chan Can't Study!" against "Ao-chan Can’t Study!".
@@ -220,6 +225,8 @@ _DECORATION_SEPARATORS = "-–—_~."
 
 def _normalise_title(value):
     text = str(value).translate(_SMART_QUOTES)
+    text = SITE_TAG.sub("", text)
+    text = SPACED_DASH.sub(" ", text)
     text = FOLDER_UNSAFE.sub("", text)
     # collapse whitespace, dropping a character can leave a double space
     return " ".join(text.lower().split())
@@ -437,9 +444,18 @@ def library_title_names():
     return names
 
 
+def owned_title_names():
+    """Title names on disk plus the names Jellyfin knows for its movies and
+    series, original titles included: "John Wick - Kapitel 2" on disk then
+    also covers a site listing "John Wick: Chapter 2"."""
+    from . import jellyfin
+
+    return library_title_names() | set(jellyfin.library_titles())
+
+
 def downloaded_folder_names():
     """Title names present in any download root, used for the 'downloaded' badge."""
-    return sorted(library_title_names())
+    return sorted(owned_title_names())
 
 
 def mangafire_format():

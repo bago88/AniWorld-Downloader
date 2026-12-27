@@ -218,6 +218,32 @@ def test_a_movie_kept_as_a_single_file_counts_as_downloaded(downloads):
     ]
 
 
+def test_jellyfin_movie_titles_count_as_downloaded(downloads, monkeypatch):
+    from aniworld.web import jellyfin
+
+    monkeypatch.setattr(jellyfin, "library_titles", lambda: ["John Wick: Chapter 2", "John Wick: Kapitel 2"])
+    (downloads / "Naruto").mkdir()
+    assert media.downloaded_folder_names() == ["John Wick: Chapter 2", "John Wick: Kapitel 2", "Naruto"]
+
+
+@pytest.mark.parametrize(
+    "name, title",
+    [
+        ("John Wick - Kapitel 2 (2017) [imdbid-tt4425200]", "John Wick: Kapitel 2"),
+        ("John Wick Kapitel 2 (2017)", "John Wick: Kapitel 2"),
+        ("Die Tribute von Panem \u2013 Mockingjay (2014)", "Die Tribute von Panem: Mockingjay"),
+        ("John Wick - Kapitel 3 (2019)", "John Wick Kapitel 3 *ENGLISH*"),
+    ],
+)
+def test_a_dash_written_for_a_colon_still_matches(name, title):
+    assert media.folder_matches_title(name, title)
+
+
+def test_a_dash_before_the_year_is_still_decoration():
+    assert media.folder_matches_title("Naruto - 2002", "Naruto")
+    assert not media.folder_matches_title("John Wick - Kapitel 2 (2017)", "John Wick")
+
+
 def test_a_missing_root_is_not_an_error(monkeypatch, tmp_path):
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path / "nope"))
     assert media.downloaded_folder_names() == []

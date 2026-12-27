@@ -267,8 +267,9 @@ def library_series():
 
 
 def _library_names():
-    """Every title folder and movie file name in the library roots."""
-    return list(media.library_title_names())
+    """Every title folder and movie file name in the library roots, plus the
+    titles Jellyfin knows for its movies."""
+    return list(media.owned_title_names())
 
 
 class _Owned:

@@ -44,6 +44,7 @@ _cache_lock = threading.Lock()
 _user_ids = {}
 _progress_cache = {}
 _movies_cache = {}
+_titles_cache = {}
 _aired_cache = {}
 # Episodes out for fewer days are left out: the sites get them a little later
 AIRED_GRACE_DAYS = 14
@@ -354,6 +355,47 @@ def library_movies():
     return list(movies)
 
 
+def _fetch_titles():
+    user_id = quote(str(_user_id()), safe="")
+    response = _request(
+        "GET",
+        f"/Users/{user_id}/Items?IncludeItemTypes=Movie,Series&Recursive=true"
+        "&Fields=OriginalTitle&EnableImages=false&EnableUserData=false",
+    )
+    titles = set()
+    for item in (response.json() or {}).get("Items") or []:
+        for key in ("Name", "OriginalTitle"):
+            title = str(item.get(key) or "").strip()
+            if title:
+                titles.add(title)
+    return sorted(titles)
+
+
+def library_titles():
+    """Names and original titles of the Jellyfin user's movies and series.
+
+    Sites list a title in another language than the file on disk, Jellyfin
+    knows both. Never raises; empty while the integration is off.
+    """
+    if not enabled() or not server_url() or not api_key() or not username():
+        return []
+    key = ("titles", *_config_key())
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _titles_cache.get(key)
+        if cached and cached[0] > now:
+            return list(cached[1])
+    try:
+        titles, lifetime = _fetch_titles(), PROGRESS_SECONDS
+    except Exception as exc:
+        logger.warning("Could not read titles from Jellyfin: %s", _redact(str(exc)))
+        titles, lifetime = [], FAILED_PROGRESS_SECONDS
+    with _cache_lock:
+        _titles_cache.clear()
+        _titles_cache[key] = (now + lifetime, titles)
+    return list(titles)
+
+
 def _regular_episodes(user_id, query):
     response = _request(
         "GET",
@@ -438,6 +480,7 @@ def forget_cache():
         _user_ids.clear()
         _progress_cache.clear()
         _movies_cache.clear()
+        _titles_cache.clear()
         _aired_cache.clear()
 
 
