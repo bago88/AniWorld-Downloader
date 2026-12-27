@@ -261,13 +261,50 @@ class _Owned:
         )
 
 
-def taste(library_metas):
-    """{genre: share of the library series that have it}."""
+def taste(library_metas, watched=None):
+    """{genre: share of the library series that have it}.
+
+    With watched ({title: weight}) a series counts by its weight instead of 1.
+    """
     usable = [meta for meta in library_metas if meta.get("genres")]
     if not usable:
         return {}
-    counts = Counter(genre for meta in usable for genre in meta["genres"])
-    return {genre: count / len(usable) for genre, count in counts.items()}
+    watched = watched or {}
+    weight = {id(meta): watched.get(meta["title"], 1.0) for meta in usable}
+    total = sum(weight.values())
+    if not total:
+        return {}
+    counts = Counter()
+    for meta in usable:
+        for genre in meta["genres"]:
+            counts[genre] += weight[id(meta)]
+    return {genre: count / total for genre, count in counts.items()}
+
+
+# A series nobody started still says something about taste, just less
+UNWATCHED_WEIGHT = 0.25
+
+
+def watched_weights(linked, metas):
+    """{series title: weight} from Jellyfin's watched progress per folder.
+
+    Empty when Jellyfin is off or unreachable; folders Jellyfin does not know
+    keep the full weight.
+    """
+    from . import jellyfin
+
+    progress = jellyfin.series_progress()
+    if not progress:
+        return {}
+    weights = {}
+    for url, copy in linked.items():
+        data = (metas.get(url) or {}).get("data")
+        fraction = progress.get(copy.name)
+        if data and fraction is not None:
+            weights[data["title"]] = (
+                UNWATCHED_WEIGHT + (1 - UNWATCHED_WEIGHT) * fraction
+            )
+    return weights
 
 
 def preferred_language(site):
@@ -387,7 +424,7 @@ def _site_section(site, linked, metas, candidates, hidden, owned, queued):
         for url in linked
         if url in metas and metas[url]["data"] is not None
     ]
-    weights = taste(library_metas)
+    weights = taste(library_metas, watched_weights(linked, metas))
     language = preferred_language(site)
     new, for_you, soon, unchecked = [], [], [], 0
     for url, sources in candidates.items():
@@ -766,7 +803,8 @@ def _scan_site(site, linked, candidates):
     read = _read_pages(site, list(linked), False, "library")
     metas = db.recommendation_metas()
     weights = taste(
-        [metas[url]["data"] for url in linked if url in metas and metas[url]["data"]]
+        [metas[url]["data"] for url in linked if url in metas and metas[url]["data"]],
+        watched_weights(linked, metas),
     )
     _set_phase("catalogue", site.key)
     candidates[site.key] = {

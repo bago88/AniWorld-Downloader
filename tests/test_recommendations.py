@@ -715,3 +715,35 @@ def test_the_watchlist_flag_survives_the_settings_api(client):
     assert "ANIWORLD_WATCHLIST=1" in client.get("/api/settings/env").get_data(
         as_text=True
     )
+
+
+# ---------------------------------------------------------------------------
+# Jellyfin's watched progress
+# ---------------------------------------------------------------------------
+def test_watched_series_weigh_more_in_the_taste():
+    library = [
+        {"title": "Watched", "genres": ["Action"]},
+        {"title": "Dropped", "genres": ["Romance"]},
+    ]
+    assert recommendations.taste(library) == {"Action": 0.5, "Romance": 0.5}
+    weights = recommendations.taste(library, {"Watched": 1.0, "Dropped": 0.25})
+    assert weights == {"Action": 0.8, "Romance": 0.2}
+
+
+def test_jellyfin_progress_is_read_per_library_folder(library, site, monkeypatch):
+    from aniworld.web import jellyfin
+
+    recommendations.request_scan()
+    monkeypatch.setattr(
+        jellyfin, "series_progress", lambda: {"Example (2020) [imdbid-tt1]": 0.0}
+    )
+    _copies, linked = recommendations.library_series()
+    weights = recommendations.watched_weights(
+        linked["anime"], db.recommendation_metas()
+    )
+    assert weights == {"Example": recommendations.UNWATCHED_WEIGHT}
+
+
+def test_without_jellyfin_every_series_counts_fully(library, site):
+    _copies, linked = recommendations.library_series()
+    assert recommendations.watched_weights(linked["anime"], {}) == {}
