@@ -7,6 +7,7 @@
 
 (function () {
   const list = document.getElementById("qualityList");
+  const tabs = pageTabs(document.getElementById("qualityTabs"), "quality");
   const statusBox = document.getElementById("qualityStatus");
   const ignoredBox = document.getElementById("qualityIgnored");
   const scanBtn = document.getElementById("qualityScan");
@@ -104,14 +105,16 @@
       </div>`;
   }
 
-  function renderSections() {
+  function renderSections(minHeight) {
     return SECTIONS.map((section) => {
       const entries = series.filter((entry) => entry.section === section.key);
-      if (!entries.length) return "";
+      const body = entries.length
+        ? entries.map(renderSeries).join("")
+        : message(t("quality.none", "No video is below {h}p.", { h: minHeight }));
       return `
-        <section class="missing-section" data-section="${section.key}">
+        <section class="missing-section" data-section="${section.key}" data-count="${entries.length}">
           <h2 class="missing-section-title">${esc(section.title())} <span class="missing-section-count">${entries.length}</span></h2>
-          ${entries.map(renderSeries).join("")}
+          ${body}
         </section>`;
     }).join("");
   }
@@ -160,13 +163,11 @@
   function render(data) {
     series = data.series || [];
     renderStatus(data, data.min_height);
-    list.innerHTML = series.length
-      ? renderSections()
-      : message(
-          data.scan.running
-            ? t("quality.waiting", "Nothing found so far, the scan is still running.")
-            : t("quality.none", "No video is below {h}p.", { h: data.min_height })
-        );
+    list.innerHTML =
+      series.length || !data.scan.running
+        ? renderSections(data.min_height)
+        : message(t("quality.waiting", "Nothing found so far, the scan is still running."));
+    tabs.update(list);
     renderIgnored(data.ignored || []);
   }
 

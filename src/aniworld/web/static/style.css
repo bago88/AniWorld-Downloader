@@ -3567,3 +3567,25 @@ body[data-modal="open"] .download-widget {
 #recWatchlist [data-watch-check] {
   margin: 4px 0 8px;
 }
+
+/* Tabs over the sections of the missing, recommendations and quality pages:
+   the tab already names the section, so its heading goes */
+.page-tabs {
+  margin: 8px 0 16px;
+}
+
+.page-tabs:not([hidden]) ~ .library-tree .missing-section-title,
+.page-tabs:not([hidden]) ~ #recList .missing-section-title {
+  display: none;
+}
+
+.page-tabs .tab-count {
+  margin-left: 4px;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.page-tools .language-switch {
+  margin-top: 0;
+  margin-bottom: 8px;
+}

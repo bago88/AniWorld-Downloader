@@ -11,6 +11,7 @@
   const watchBox = document.getElementById("recWatchlist");
   const dismissedBox = document.getElementById("recDismissed");
   const scanBtn = document.getElementById("recScan");
+  const tabs = pageTabs(document.getElementById("recTabs"), "recommendations");
 
   const POLL_MS = 3000;
   const RELOAD_MS = 15000;
@@ -18,6 +19,7 @@
   let pollTimer = null;
   let lastReload = 0;
   let watchlistOn = false;
+  let lastData = null;
 
   const SITE_TITLES = {
     anime: () => t("missing.section_anime", "Anime"),
@@ -42,8 +44,10 @@
   const ALL_LANGUAGES = ["German Dub", "German Sub", "English Dub", "English Sub"];
 
   /* ===== Rendering ===== */
-  function languageOptions(languages, chosen) {
-    return languages
+  // The German-only switch narrows the choice; a watchlist row keeps its own language
+  function languageOptions(languages, chosen, keep) {
+    const shown = keep ? languages : allowedLanguages(languages);
+    return shown
       .filter((label) => !(window.ENGLISH_SUB_DISABLED && label === "English Sub"))
       .map((label) => `<option value="${esc(label)}"${label === chosen ? " selected" : ""}>${esc(label)}</option>`)
       .join("");
@@ -76,14 +80,14 @@
     const dismiss = `<button class="btn btn-ghost" data-action="dismiss">${esc(t("rec.dismiss", "Not interested"))}</button>`;
     if (soon) {
       const watch = watchlistOn
-        ? `<select data-language>${languageOptions(ALL_LANGUAGES, entry.preferred_language)}</select>
+        ? `<select data-language>${languageOptions(ALL_LANGUAGES, pickLanguage(ALL_LANGUAGES, entry.preferred_language))}</select>
            <button class="btn btn-primary" data-action="watch">${esc(t("rec.watch", "Watch for it"))}</button>`
         : "";
       return watch + details + dismiss;
     }
     return `
-      ${entry.languages.length ? `<select data-language>${languageOptions(entry.languages, entry.language)}</select>` : ""}
-      <button class="btn btn-primary" data-action="queue"${entry.language && !entry.queued ? "" : " disabled"}>
+      ${entry.languages.length ? `<select data-language>${languageOptions(entry.languages, pickLanguage(entry.languages, entry.language))}</select>` : ""}
+      <button class="btn btn-primary" data-action="queue"${pickLanguage(entry.languages, entry.language) && !entry.queued ? "" : " disabled"}>
         ${esc(t("rec.queue", "Download"))}</button>
       ${details}${dismiss}`;
   }
@@ -147,30 +151,45 @@
     );
   }
 
+  const inLanguage = (entry) => allowedLanguages(entry.languages).length > 0;
+
   function renderSiteSection(section) {
+    const fresh = section.new.filter(inLanguage);
+    const forYou = section.for_you.filter(inLanguage);
+    const soon = watchlistOn ? section.soon : [];
+    const hidden = section.new.length + section.for_you.length - fresh.length - forYou.length;
     const body =
-      group(t("rec.section_new", "New"), section.new, (entry) => renderCard(entry, false)) +
-      group(t("rec.section_for_you", "For you"), section.for_you, (entry) => renderCard(entry, false)) +
-      (watchlistOn
-        ? group(t("rec.section_soon", "Coming soon"), section.soon, (entry) => renderCard(entry, true))
-        : "");
+      group(t("rec.section_new", "New"), fresh, (entry) => renderCard(entry, false)) +
+      group(t("rec.section_for_you", "For you"), forYou, (entry) => renderCard(entry, false)) +
+      group(t("rec.section_soon", "Coming soon"), soon, (entry) => renderCard(entry, true));
+    const hiddenNote = hidden
+      ? `<p class="hint">${esc(t("rec.hidden_language", "{n} only out in other languages are hidden.", { n: hidden }))}</p>`
+      : "";
+    const shown = fresh.length + forYou.length + soon.length;
     const counts = t("rec.library_count", "{library_read} of {library} library titles read", section.counts);
     return `
-      <section class="missing-section" data-section="${section.key}">
+      <section class="missing-section" data-section="${section.key}" data-count="${shown}">
         <h2 class="missing-section-title">${esc(SITE_TITLES[section.key]())}</h2>
         <div class="hint">${esc(counts)}</div>
         ${renderTaste(section.taste)}
         ${body || message(t("rec.none", "No recommendations right now."))}
+        ${hiddenNote}
       </section>`;
   }
 
-  function renderMovies(movies) {
-    if (!movies.length) return "";
+  function renderMovies(movies, running) {
+    const body = movies.length
+      ? `<div class="rec-grid">${movies.map(renderMovie).join("")}</div>`
+      : message(
+          running
+            ? t("rec.waiting", "Nothing found so far, still looking.")
+            : t("rec.no_movies", "No new movies that are not in your library.")
+        );
     return `
-      <section class="missing-section" data-section="movies">
+      <section class="missing-section" data-section="movies" data-count="${movies.length}">
         <h2 class="missing-section-title">${esc(SITE_TITLES.movies())} <span class="missing-section-count">${movies.length}</span></h2>
         <div class="hint">${esc(t("rec.movies_hint", "New on the movie sites and not in your library. Movies are opened and downloaded as usual."))}</div>
-        <div class="rec-grid">${movies.map(renderMovie).join("")}</div>
+        ${body}
       </section>`;
   }
 
@@ -197,7 +216,7 @@
                 <a href="${esc(detailsLink(entry.series_url))}">${esc(entry.title || entry.series_url)}</a>
                 · ${esc(entry.language)} · ${esc(status)}${esc(checked)}
               </span>
-              <select data-language>${languageOptions(ALL_LANGUAGES, entry.language)}</select>
+              <select data-language>${languageOptions(ALL_LANGUAGES, entry.language, true)}</select>
               <button class="btn btn-ghost" data-unwatch>${esc(t("common.remove", "Remove"))}</button>
             </div>`;
           })
@@ -247,9 +266,11 @@
   }
 
   function render(data) {
+    lastData = data;
     watchlistOn = data.watchlist_enabled;
     renderStatus(data.scan);
-    const html = data.sections.map(renderSiteSection).join("") + renderMovies(data.movies || []);
+    const html =
+      data.sections.map(renderSiteSection).join("") + renderMovies(data.movies || [], data.scan.running);
     list.innerHTML =
       html ||
       message(
@@ -257,9 +278,12 @@
           ? t("rec.waiting", "Nothing found so far, still looking.")
           : t("rec.none", "No recommendations right now.")
       );
+    tabs.update(list);
     renderWatchlist(data.watchlist || []);
     renderDismissed(data.dismissed || []);
   }
+
+  languageSwitch(document.getElementById("recLanguage"), () => lastData && render(lastData));
 
   /* ===== Loading and the running scan ===== */
   async function load() {

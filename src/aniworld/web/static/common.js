@@ -205,3 +205,111 @@ function isNewerVersion(latest, current) {
 }
 
 document.addEventListener("DOMContentLoaded", checkUpdate);
+
+/* ===== Tabs over a page's sections =====
+ * The missing, recommendations and quality pages render one
+ * <section data-section="anime|series|movies"> per area. pageTabs() turns
+ * them into a tab bar in `host` and shows only the chosen one, remembered per
+ * page. Call update(list) after every render.
+ */
+const TAB_SITE_COLOURS = { anime: "aniworld", series: "sto", movies: "megakino" };
+
+function pageTabs(host, page) {
+  const storeKey = `aw-tab-${page}`;
+  let active = localStorage.getItem(storeKey) || "";
+  let root = null;
+
+  function moveThumb() {
+    const thumb = host.querySelector(".segmented-thumb");
+    const button = host.querySelector(".segmented-btn.active");
+    if (!thumb || !button) return;
+    thumb.style.width = `${button.offsetWidth}px`;
+    thumb.style.transform = `translateX(${button.offsetLeft}px)`;
+  }
+
+  function show() {
+    document.body.dataset.site = TAB_SITE_COLOURS[active] || "aniworld";
+    host.querySelectorAll("[data-tab]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.tab === active);
+    });
+    root.querySelectorAll("section[data-section]").forEach((section) => {
+      section.hidden = section.dataset.section !== active;
+    });
+    moveThumb();
+  }
+
+  function update(list) {
+    root = list;
+    const sections = [...list.querySelectorAll("section[data-section]")];
+    host.hidden = !sections.length;
+    if (!sections.length) return;
+    if (!sections.some((section) => section.dataset.section === active)) {
+      active = sections[0].dataset.section;
+    }
+    host.innerHTML =
+      `<div class="segmented-track"><div class="segmented-thumb"></div>` +
+      sections
+        .map((section) => {
+          const title = section.querySelector(".missing-section-title");
+          const label = title ? title.firstChild.textContent.trim() : section.dataset.section;
+          const count = section.dataset.count || "";
+          return (
+            `<button class="segmented-btn" data-tab="${esc(section.dataset.section)}">` +
+            `${esc(label)}${count ? ` <span class="tab-count">${esc(count)}</span>` : ""}</button>`
+          );
+        })
+        .join("") +
+      `</div>`;
+    show();
+  }
+
+  host.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-tab]");
+    if (!button || !root) return;
+    active = button.dataset.tab;
+    localStorage.setItem(storeKey, active);
+    show();
+  });
+  window.addEventListener("resize", moveThumb);
+  if (document.fonts) document.fonts.ready.then(moveThumb);
+  return { update };
+}
+
+/* ===== German or every language =====
+ * The missing and recommendations pages hide series that are not out in
+ * German by default. The choice is shared between the pages.
+ */
+const GERMAN_LANGUAGES = ["German Sub", "German Dub"];
+const LANGUAGE_FILTER_KEY = "aw-language-filter";
+
+function germanOnly() {
+  return localStorage.getItem(LANGUAGE_FILTER_KEY) !== "all";
+}
+
+function setGermanOnly(on) {
+  localStorage.setItem(LANGUAGE_FILTER_KEY, on ? "german" : "all");
+}
+
+// The language to preselect: the given one while it is allowed, otherwise
+// German Sub before German Dub among the offered ones
+function pickLanguage(offered, current) {
+  const allowed = germanOnly() ? offered.filter((label) => GERMAN_LANGUAGES.includes(label)) : offered;
+  if (allowed.includes(current)) return current;
+  return GERMAN_LANGUAGES.find((label) => allowed.includes(label)) || allowed[0] || "";
+}
+
+function allowedLanguages(offered) {
+  return germanOnly() ? offered.filter((label) => GERMAN_LANGUAGES.includes(label)) : offered;
+}
+
+// A switch "German only / all languages" in `host`; onChange re-renders
+function languageSwitch(host, onChange) {
+  host.innerHTML =
+    `<label class="checkbox language-switch">` +
+    `<input type="checkbox" ${germanOnly() ? "checked" : ""} />` +
+    `<span>${esc(t("lang.german_only", "German only (Sub or Dub)"))}</span></label>`;
+  host.querySelector("input").addEventListener("change", (event) => {
+    setGermanOnly(event.target.checked);
+    onChange();
+  });
+}

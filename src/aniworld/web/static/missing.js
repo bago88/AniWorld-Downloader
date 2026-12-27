@@ -10,6 +10,7 @@
   const unlinkedBox = document.getElementById("missingUnlinked");
   const ignoredBox = document.getElementById("missingIgnored");
   const scanAllBtn = document.getElementById("missingScanAll");
+  const tabs = pageTabs(document.getElementById("missingTabs"), "missing");
 
   const POLL_MS = 3000;
   const RELOAD_MS = 10000;
@@ -19,6 +20,7 @@
   let pollTimer = null;
   let lastReload = 0;
   let lastDone = -1;
+  let lastData = null;
 
   function message(text) {
     return `<div class="empty-state">${esc(text)}</div>`;
@@ -46,12 +48,21 @@
   }
 
   /* ===== Rendering ===== */
-  function languageOptions(entry) {
-    return Object.entries(entry.languages)
+  function offered(entry) {
+    return Object.keys(entry.languages).filter((label) => entry.languages[label] > 0);
+  }
+
+  // Series with nothing out in an allowed language stay hidden; failed checks always show
+  function visible(entry) {
+    return Boolean(entry.error) || allowedLanguages(offered(entry)).length > 0;
+  }
+
+  function languageOptions(entry, chosen) {
+    return allowedLanguages(offered(entry))
       .map(
-        ([label, count]) =>
-          `<option value="${esc(label)}"${label === entry.language ? " selected" : ""}>` +
-          `${esc(label)} (${count})</option>`
+        (label) =>
+          `<option value="${esc(label)}"${label === chosen ? " selected" : ""}>` +
+          `${esc(label)} (${entry.languages[label]})</option>`
       )
       .join("");
   }
@@ -88,7 +99,8 @@
 
   function renderSeries(entry) {
     if (entry.error) return renderError(entry);
-    const available = entry.languages[entry.language] || 0;
+    const chosen = pickLanguage(offered(entry), entry.language);
+    const available = entry.languages[chosen] || 0;
     const queued = entry.queued
       ? `<span class="status-pill status-queued">${esc(t("missing.queued", "In queue"))}</span>`
       : "";
@@ -104,7 +116,7 @@
         </div>
         <div class="missing-seasons">${renderSeasons(entry)}</div>
         <div class="missing-actions">
-          <select data-language>${languageOptions(entry)}</select>
+          <select data-language>${languageOptions(entry, chosen)}</select>
           <button class="btn btn-primary" data-action="queue"${available ? "" : " disabled"}>
             ${esc(t("missing.queue", "Download missing"))}</button>
           <a class="btn btn-ghost" href="${esc(detailsLink(entry.series_url))}">${esc(t("missing.details", "Details"))}</a>
@@ -190,17 +202,23 @@
 
   function renderSections() {
     return SECTIONS.map((section) => {
-      const entries = series.filter((entry) => sectionOf(entry) === section.key);
-      if (!entries.length) return "";
+      const all = series.filter((entry) => sectionOf(entry) === section.key);
+      const shown = all.filter(visible);
+      const hidden = all.length - shown.length;
+      const hiddenNote = hidden
+        ? `<p class="hint">${esc(t("missing.hidden_language", "{n} series only out in other languages are hidden.", { n: hidden }))}</p>`
+        : "";
       return `
-        <section class="missing-section" data-section="${section.key}">
-          <h2 class="missing-section-title">${esc(section.title())} <span class="missing-section-count">${entries.length}</span></h2>
-          ${entries.map(renderSeries).join("")}
+        <section class="missing-section" data-section="${section.key}" data-count="${shown.length}">
+          <h2 class="missing-section-title">${esc(section.title())} <span class="missing-section-count">${shown.length}</span></h2>
+          ${shown.length ? shown.map(renderSeries).join("") : message(t("missing.none", "No series is missing an episode."))}
+          ${hiddenNote}
         </section>`;
     }).join("");
   }
 
   function render(data) {
+    lastData = data;
     series = data.series || [];
     unlinked = data.unlinked || [];
     renderStatus(data.scan, data.counts);
@@ -211,9 +229,12 @@
             ? t("missing.waiting", "Nothing found so far, the check is still running.")
             : t("missing.none", "No series is missing an episode.")
         );
+    tabs.update(list);
     renderUnlinked();
     renderIgnored(data.ignored || []);
   }
+
+  languageSwitch(document.getElementById("missingLanguage"), () => lastData && render(lastData));
 
   /* ===== Loading and the running scan ===== */
   async function load() {
