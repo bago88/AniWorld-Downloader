@@ -237,6 +237,11 @@ def browse_more_enabled():
     return _flag("ANIWORLD_BROWSE_MORE")
 
 
+def imdb_match_enabled():
+    """Home page titles count as owned by the IMDb id on their series page."""
+    return _flag("ANIWORLD_IMDB_MATCH")
+
+
 def queue_move_ends_enabled():
     """Queued items get buttons that move them straight to the top or bottom."""
     return _flag("ANIWORLD_QUEUE_MOVE_ENDS")
@@ -653,6 +658,7 @@ def read_settings():
         "queue_title_link": queue_title_link_enabled(),
         "queue_move_ends": queue_move_ends_enabled(),
         "browse_more": browse_more_enabled(),
+        "imdb_match": imdb_match_enabled(),
         "download_controls": download_controls_enabled(),
         "max_download_rate": max_download_rate_setting(),
         "missing_page": missing_page_enabled(),
@@ -713,6 +719,7 @@ _BOOL_SETTINGS = {
     "queue_title_link": "ANIWORLD_QUEUE_TITLE_LINK",
     "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
     "browse_more": "ANIWORLD_BROWSE_MORE",
+    "imdb_match": "ANIWORLD_IMDB_MATCH",
     "download_controls": "ANIWORLD_DOWNLOAD_CONTROLS",
     "missing_page": "ANIWORLD_MISSING_PAGE",
     "missing_auto_scan": "ANIWORLD_MISSING_AUTO_SCAN",
@@ -938,6 +945,7 @@ def _env_sections():
                     _one_or_zero(queue_move_ends_enabled()),
                 ),
                 ("ANIWORLD_BROWSE_MORE", _one_or_zero(browse_more_enabled())),
+                ("ANIWORLD_IMDB_MATCH", _one_or_zero(imdb_match_enabled())),
                 ("ANIWORLD_MISSING_PAGE", _one_or_zero(missing_page_enabled())),
                 (
                     "ANIWORLD_MISSING_AUTO_SCAN",

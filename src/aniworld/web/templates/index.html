@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container">
+<div class="container"{% if imdb_match_enabled %} data-imdb-match="1"{% endif %} id="homeRoot">
   <h1 data-i18n="index.heading">AniWorld Downloader</h1>
 
   <div class="segmented" id="siteSwitch">

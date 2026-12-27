@@ -355,6 +355,44 @@
           </div>`;
       })
       .join("");
+    queueImdbCheck(grid);
+  }
+
+  /* Sites list some series under another name than the folder on disk; the
+     server compares the IMDb id on the series page instead. Cards rendered
+     close together go in one request. */
+  const imdbMatch = Boolean(document.getElementById("homeRoot")?.dataset.imdbMatch);
+  const IMDB_SITES = /^https?:\/\/(www\.)?(aniworld\.to|s\.to|serienstream\.[a-z]+|186\.2\.175\.5)\//i;
+  const imdbPending = new Set();
+  let imdbTimer = null;
+
+  function queueImdbCheck(grid) {
+    if (!imdbMatch) return;
+    grid.querySelectorAll(".poster-card:not(.imdb-checked)").forEach((card) => {
+      card.classList.add("imdb-checked");
+      if (!card.querySelector(".downloaded-badge") && IMDB_SITES.test(card.dataset.url || "")) {
+        imdbPending.add(card.dataset.url);
+      }
+    });
+    clearTimeout(imdbTimer);
+    if (imdbPending.size) imdbTimer = setTimeout(sendImdbCheck, 300);
+  }
+
+  async function sendImdbCheck() {
+    const urls = [...imdbPending];
+    imdbPending.clear();
+    let owned = [];
+    try {
+      owned = (await apiSend("/api/owned-by-imdb", "POST", { urls }, { timeoutMs: 120000 })).owned || [];
+    } catch (e) {
+      return;
+    }
+    const found = new Set(owned);
+    document.querySelectorAll(".poster-card").forEach((card) => {
+      if (found.has(card.dataset.url) && !card.querySelector(".downloaded-badge")) {
+        card.insertAdjacentHTML("afterbegin", '<span class="downloaded-badge">&#10003;</span>');
+      }
+    });
   }
 
   document.addEventListener("click", (event) => {

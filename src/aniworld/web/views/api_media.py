@@ -47,7 +47,7 @@ from ...search import (
     random_anime,
 )
 from .. import media, sitesearch
-from ..settings_store import browse_more_enabled, english_sub_disabled
+from ..settings_store import browse_more_enabled, english_sub_disabled, imdb_match_enabled
 
 logger = get_logger(__name__)
 
@@ -104,6 +104,7 @@ def register(bp):
     bp.add_url_rule("/random", view_func=random_title)
     bp.add_url_rule("/proxy-image", view_func=proxy_image)
     bp.add_url_rule("/downloaded-folders", view_func=downloaded_folders)
+    bp.add_url_rule("/owned-by-imdb", view_func=owned_by_imdb, methods=["POST"])
     bp.add_url_rule("/genres", view_func=genres)
     bp.add_url_rule("/genre", view_func=genre)
     for path, key, fetch in _BROWSE_ROWS:
@@ -744,6 +745,16 @@ def proxy_image():
 
 def downloaded_folders():
     return jsonify({"folders": media.downloaded_folder_names()})
+
+
+def owned_by_imdb():
+    """Which of the posted series URLs are in the library by IMDb id."""
+    if not imdb_match_enabled():
+        return jsonify({"owned": []})
+    from .. import imdb_owned
+
+    urls = (request.get_json(silent=True) or {}).get("urls") or []
+    return jsonify({"owned": imdb_owned.owned_urls(urls[: imdb_owned.LOOKUPS_PER_CALL * 5])})
 
 
 # ---------------------------------------------------------------------------

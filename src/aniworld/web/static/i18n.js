@@ -241,6 +241,9 @@
       "settings.queue_move_ends": "Einträge in der Warteschlange ganz nach oben oder unten schieben",
       "settings.queue_move_ends_hint":
         "Wartende Einträge bekommen neben den Pfeilen zwei weitere Knöpfe, die sie an die erste oder letzte Stelle setzen.",
+      "settings.imdb_match": "Vorhandene Serien über die IMDb-Nummer erkennen",
+      "settings.imdb_match_hint":
+        "AniWorld und S.to führen eine Serie oft unter anderem Namen als dein Ordner, Overgeared zum Beispiel als „Tempal: Item no Chikara“. Für Kacheln ohne Haken wird dann einmal die Serienseite gelesen und ihre IMDb-Nummer mit den Nummern in deinen Ordnernamen verglichen. Höchstens 40 Seiten pro Ansicht, das Ergebnis wird gespeichert.",
       "settings.browse_more": "Mehr neue und beliebte Titel laden",
       "settings.browse_more_hint":
         "Unter den neuen und beliebten Reihen auf der Startseite erscheint ein Knopf „Mehr laden“, je 30 Titel auf einmal. Neue Animes gehen mit den Jahreslisten von AniWorld weiter (nächstes, dieses und letztes Jahr, innerhalb eines Jahres alphabetisch), beliebte Animes und Serien mit dem Rest der Beliebt-Seite, FilmPalast und Filmo mit ihren nächsten Seiten. FilmPalast und Kinox bekommen außerdem eine Reihe mit beliebten Filmen.",
