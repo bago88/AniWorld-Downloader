@@ -757,3 +757,33 @@ def test_hls_connections_are_saved(monkeypatch):
 def test_invalid_hls_connections_are_refused(value):
     with pytest.raises(SettingsError):
         update_settings({"hls_concurrency": value})
+
+
+# ---------------------------------------------------------------------------
+# Download languages
+# ---------------------------------------------------------------------------
+def test_anime_follows_the_download_language_until_set():
+    settings = settings_store.read_settings()
+    assert settings["default_language"] == "German Dub"
+    assert settings["anime_language"] == ""
+    assert settings_store.anime_language() == "German Dub"
+
+
+def test_anime_and_everything_else_keep_their_own_language():
+    update_settings({"default_language": "German Dub", "anime_language": "German Sub"})
+    assert os.environ["ANIWORLD_LANGUAGE"] == "German Dub"
+    assert os.environ["ANIWORLD_ANIME_LANGUAGE"] == "German Sub"
+    assert settings_store.default_language() == "German Dub"
+    assert settings_store.anime_language() == "German Sub"
+
+    update_settings({"anime_language": ""})
+    assert settings_store.anime_language() == "German Dub"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"default_language": "Klingon"}, {"default_language": ""}, {"anime_language": "German"}],
+)
+def test_an_unknown_language_is_refused(payload):
+    with pytest.raises(SettingsError):
+        update_settings(payload)

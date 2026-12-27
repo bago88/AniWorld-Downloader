@@ -642,6 +642,24 @@
     episodeCache = {};
     episodeLoads = {};
     availableProviders = null;
+    seriesIsAnime = false;
+  }
+
+  // AniWorld is all anime; elsewhere a title counts as anime when the site
+  // files it under that genre
+  let seriesIsAnime = false;
+
+  function preferredLanguage() {
+    const anime = currentSite === "aniworld" || seriesIsAnime;
+    return (anime && window.ANIME_LANGUAGE) || window.DEFAULT_LANGUAGE;
+  }
+
+  // The preferred language when offered, else the other German one
+  function selectPreferred(visible) {
+    const order = [preferredLanguage(), "German Sub", "German Dub"];
+    const pick = order.find((language) => visible.includes(language));
+    if (pick) languageSelect.value = pick;
+    else if (visible.length) languageSelect.value = visible[0];
   }
 
   function rebuildLanguageOptions() {
@@ -651,9 +669,7 @@
     languageSelect.innerHTML = languages
       .map((language) => `<option value="${esc(language)}">${esc(language)}</option>`)
       .join("");
-    if (languages.includes(window.DEFAULT_LANGUAGE)) {
-      languageSelect.value = window.DEFAULT_LANGUAGE;
-    }
+    selectPreferred(languages);
   }
 
   function fillProviderSelect(providers) {
@@ -688,10 +704,10 @@
       option.hidden = !offered.has(option.value);
     });
 
-    const visible = Array.from(languageSelect.options).filter((option) => !option.hidden);
-    if (visible.length && !visible.some((option) => option.value === previous)) {
-      languageSelect.value = visible[0].value;
-    }
+    const visible = Array.from(languageSelect.options)
+      .filter((option) => !option.hidden)
+      .map((option) => option.value);
+    if (!visible.includes(previous)) selectPreferred(visible);
   }
 
   async function fetchProviders(episodeUrl) {
@@ -757,6 +773,10 @@
       el("seriesTitle").innerHTML = `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(seriesTitle)}</a>`;
       if (series.poster_url) el("seriesPoster").src = series.poster_url;
       el("seriesGenres").textContent = (series.genres || []).join(", ");
+      seriesIsAnime = (series.genres || []).some((genre) => /^anime$/i.test(genre));
+      if (seriesIsAnime && !fixed && !manga) {
+        selectPreferred(Array.from(languageSelect.options).map((option) => option.value));
+      }
       el("seriesYear").textContent = series.release_year || "";
       const moreParts = el("seriesMoreParts");
       moreParts.hidden = !MOVIE_SITES.includes(currentSite);

@@ -72,6 +72,7 @@ def index():
         megakino_lang_labels=MEGAKINO_LANGUAGES,
         supported_providers=WORKING_PROVIDERS,
         default_language=settings_store.default_language(),
+        anime_language=settings_store.anime_language(),
         show_all_languages=settings_store.show_all_languages(),
         english_sub_disabled=settings_store.english_sub_disabled(),
         sites=settings_store.enabled_sites(),

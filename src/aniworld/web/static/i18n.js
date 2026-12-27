@@ -524,6 +524,10 @@
         "Zeigt belegten und freien Speicher jedes Download-Laufwerks auf der Bibliotheksseite, wie viel davon jeder Download-Ordner belegt, und warnt, wenn einer knapp wird. Ein Download startet nicht, solange auf seinem Laufwerk weniger als 1 GB frei ist.",
       "settings.language": "Sprache",
       "settings.ui_language": "Sprache der Oberfläche",
+      "settings.default_language": "Download-Sprache",
+      "settings.anime_language": "Download-Sprache für Anime",
+      "settings.anime_language_same": "Wie Download-Sprache",
+      "settings.anime_language_hint": "Wird im Download-Dialog vorausgewählt. Anime heißt: AniWorld und Titel, die eine Seite unter dem Genre Anime führt. Fehlt die Sprache bei einem Titel, wird die andere deutsche genommen.",
       "settings.output_format": "Ausgabeformat",
       "settings.output_format_hint":
         "Container für heruntergeladene Dateien. MP4 ist am kompatibelsten mit Playern und Plex.",

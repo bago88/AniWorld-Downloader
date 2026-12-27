@@ -335,6 +335,17 @@ def default_language():
     return language if language in LANG_LABELS.values() else "German Dub"
 
 
+def anime_language_setting():
+    """The language chosen for anime, or "" to use the default language."""
+    language = os.environ.get("ANIWORLD_ANIME_LANGUAGE", "")
+    return language if language in LANG_LABELS.values() else ""
+
+
+def anime_language():
+    """Preselected for AniWorld and for titles a site files under Anime."""
+    return anime_language_setting() or default_language()
+
+
 # ---------------------------------------------------------------------------
 # Naming template (drives the output container)
 # ---------------------------------------------------------------------------
@@ -659,6 +670,9 @@ def read_settings():
         "queue_move_ends": queue_move_ends_enabled(),
         "browse_more": browse_more_enabled(),
         "imdb_match": imdb_match_enabled(),
+        "default_language": default_language(),
+        "anime_language": anime_language_setting(),
+        "available_languages": list(LANG_LABELS.values()),
         "download_controls": download_controls_enabled(),
         "max_download_rate": max_download_rate_setting(),
         "missing_page": missing_page_enabled(),
@@ -826,6 +840,14 @@ def update_settings(data):
             raise SettingsError(f"Invalid ui_language: {language}")
         updates["ANIWORLD_UI_LANGUAGE"] = language
 
+    for field, key in (("default_language", "ANIWORLD_LANGUAGE"), ("anime_language", "ANIWORLD_ANIME_LANGUAGE")):
+        if field in data:
+            language = str(data[field]).strip()
+            allowed = language in LANG_LABELS.values() or (field == "anime_language" and not language)
+            if not allowed:
+                raise SettingsError(f"Invalid {field}: {language}")
+            updates[key] = language
+
     if "parallel_episodes" in data:
         try:
             count = int(data["parallel_episodes"])
@@ -978,6 +1000,8 @@ def _env_sections():
             "Downloads",
             [
                 ("ANIWORLD_NAMING_TEMPLATE", _naming_template()),
+                ("ANIWORLD_LANGUAGE", default_language()),
+                ("ANIWORLD_ANIME_LANGUAGE", anime_language_setting()),
                 (
                     "ANIWORLD_PROVIDER_FALLBACK_ORDER",
                     ",".join(get_provider_fallback_order(WORKING_PROVIDERS)),

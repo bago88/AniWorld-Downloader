@@ -98,6 +98,14 @@
 
     el("downloadPath").value = settings.download_path || "";
     el("uiLanguage").value = settings.ui_language;
+    const languages = settings.available_languages || [];
+    el("defaultLanguage").replaceChildren(...languages.map((label) => new Option(label, label)));
+    el("defaultLanguage").value = settings.default_language;
+    el("animeLanguage").replaceChildren(
+      new Option(t("settings.anime_language_same", "Same as download language"), ""),
+      ...languages.map((label) => new Option(label, label)),
+    );
+    el("animeLanguage").value = settings.anime_language || "";
     el("outputFormat").value = settings.output_format;
     const parallel = el("parallelEpisodes");
     parallel.replaceChildren();
@@ -194,6 +202,14 @@
     if (await save({ ui_language: el("uiLanguage").value })) {
       setTimeout(() => window.location.reload(), 400);
     }
+  });
+
+  el("defaultLanguage").addEventListener("change", () => {
+    save({ default_language: el("defaultLanguage").value });
+  });
+
+  el("animeLanguage").addEventListener("change", () => {
+    save({ anime_language: el("animeLanguage").value });
   });
 
   el("outputFormat").addEventListener("change", () => {
