@@ -183,8 +183,8 @@
   /* ===== "Load more" under a row =====
      The row shows its own items first; each click appends at least MORE_STEP
      entries that are not shown yet. A whole list (popular animes) is fetched
-     once, a paged one (new animes by year) a page at a time, following the
-     "next" each answer points to. */
+     once, a paged one (new animes by year, numbered movie pages) a page at a
+     time, following the "next" each answer points to. */
   const MORE_STEP = 30;
 
   function moreBox(section) {
@@ -214,7 +214,8 @@
 
   function moreUrl(box, cursor) {
     const path = `/api/${box.dataset.more.replace(/_(all|more)$/, "/$1").replace(/_/g, "-")}`;
-    return cursor ? `${path}?year=${cursor.year}&page=${cursor.page}` : path;
+    const query = new URLSearchParams(cursor || {}).toString();
+    return query ? `${path}?${query}` : path;
   }
 
   async function fetchMore(box, state) {
@@ -229,7 +230,7 @@
       state.cursor = {};
     }
     while (state.cursor && rowItems({ ...state, moreShown: Infinity }).length < wanted) {
-      const data = await apiFetch(moreUrl(box, state.cursor.year ? state.cursor : null));
+      const data = await apiFetch(moreUrl(box, state.cursor));
       state.more = state.more.concat(data.results || []);
       state.cursor = data.next;
     }
@@ -308,9 +309,13 @@
         const subtitle = item.genre
           ? `<div class="subtitle">${esc(item.genre)}</div>`
           : "";
+        const quality = item.quality
+          ? `<span class="quality-badge">${esc(item.quality)}</span>`
+          : "";
         return `
           <div class="poster-card" data-url="${esc(item.url)}">
             ${badge}
+            ${quality}
             <img src="${esc(item.poster_url || "")}" alt="" loading="lazy" />
             <div class="info">
               <div class="title" title="${esc(title)}">${esc(title)}</div>

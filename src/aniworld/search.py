@@ -856,6 +856,26 @@ def fetch_new_series():
     )
 
 
+_POPULAR_SERIES_HINTS = [r"Meistgesehen", r"Beliebt", r"\U0001f525"]
+
+
+def fetch_all_popular_series():
+    """The whole popular page of serienstream.to, about 160 series.
+
+    That is the most watched shelf followed by the top series of every genre,
+    genre by genre, so only the first dozen are a ranking of their own.
+    Returns None on error.
+    """
+    html = _fetch_series_homepage()
+    if html is None:
+        return None
+    for hint in _POPULAR_SERIES_HINTS:
+        heading = re.search(r"<h2[^>]*>[^<]*" + hint, html, re.IGNORECASE)
+        if heading:
+            return _extract_series_cards(html[heading.start() :])
+    return _extract_series_cards(html)
+
+
 def fetch_popular_series():
     """Fetch the 'Meistgesehen gerade' section from serienstream.to.
 
@@ -866,7 +886,7 @@ def fetch_popular_series():
         return None
     return _find_series_section(
         html,
-        heading_hints=[r"Meistgesehen", r"Beliebt", r"\U0001f525"],
+        heading_hints=_POPULAR_SERIES_HINTS,
         fallback_index=1,
     )
 
@@ -1124,10 +1144,47 @@ def fetch_filmpalast_genres():
     )
 
 
+_CINEMA_SOURCES = (
+    ("CAM", r"(?:HD)?CAM"),
+    ("TS", r"(?:HD)?TS|TELESYNC"),
+    ("TC", r"TC|TELECINE"),
+)
+
+
+def release_quality(release_name):
+    """A short quality label for a scene release name, e.g. "1080p" or "TS".
+
+    A cinema recording is named first, whatever its resolution, because that
+    is what decides whether a copy is worth having.
+    """
+    for label, pattern in _CINEMA_SOURCES:
+        # "x26" lets a tag glued to the codec count, as in "1080p.TSx264"
+        if re.search(rf"(?<![A-Za-z])(?:{pattern})(?=[^A-Za-z]|x26|$)", release_name):
+            return label
+    resolution = re.search(r"\b(2160p|1080p|720p|480p)\b", release_name, re.IGNORECASE)
+    return resolution.group(1).lower() if resolution else ""
+
+
+def _filmpalast_slider_qualities(page):
+    """Release qualities from the newest-releases slider, by movie slug.
+
+    The list cards carry no release name; only this slider does, and it shows
+    the same newest releases on every list page.
+    """
+    qualities = {}
+    for item in page.split('<li class="slider-li"')[1:]:
+        slug = re.search(r'href="[^"]*/stream/([^"/?#]+)"', item)
+        release = re.search(r'class\s*=\s*"sliderReleaseTitle[^"]*">([^<]*)<', item)
+        if slug and release:
+            qualities[slug.group(1)] = release_quality(release.group(1))
+    return qualities
+
+
 def _parse_filmpalast_cards(page, base):
     """Parse the FilmPalast result cards of a search or browse page."""
     results = []
     seen = set()
+    qualities = _filmpalast_slider_qualities(page)
     for block in page.split('<article class="liste')[1:]:
         h2 = re.search(r"<h2[^>]*>(.*?)</h2>", block, re.DOTALL | re.IGNORECASE)
         if not h2:
@@ -1179,6 +1236,7 @@ def _parse_filmpalast_cards(page, base):
                 "title": title,
                 "url": movie_url,
                 "poster_url": poster,
+                "quality": qualities.get(movie_url.rstrip("/").rsplit("/", 1)[-1], ""),
             }
         )
     return results
@@ -1604,22 +1662,40 @@ def query_burningseries(keyword="", *, genre=None, limit=None):
     return limit_results(results if genre else results[:30], limit)
 
 
-def fetch_filmpalast_movies():
-    """Fetch the newest movies from filmpalast.to for the browse grid."""
-    base = "https://filmpalast.to"
+FILMPALAST_URL = "https://filmpalast.to"
+
+
+def fetch_filmpalast_list(listing, page=1):
+    """One page (32 movies) of FilmPalast's "new" or "top" list."""
+    resp = GLOBAL_SESSION.get(
+        f"{FILMPALAST_URL}/movies/{listing}/page/{int(page)}",
+        headers={"Accept-Encoding": "gzip, deflate", "Referer": f"{FILMPALAST_URL}/"},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    results = _parse_filmpalast_cards(resp.text, FILMPALAST_URL)
+    return {
+        "results": [{**result, "genre": ""} for result in results],
+        "has_more": f"/movies/{listing}/page/{int(page) + 1}" in resp.text,
+    }
+
+
+def _first_filmpalast_page(listing):
     try:
-        resp = GLOBAL_SESSION.get(
-            f"{base}/movies/new/page/1",
-            headers={"Accept-Encoding": "gzip, deflate", "Referer": f"{base}/"},
-            timeout=15,
-        )
-        resp.raise_for_status()
+        return fetch_filmpalast_list(listing)["results"][:30]
     except Exception as exc:
         logger.debug(f"filmpalast browse failed: {exc}")
         return None
 
-    results = _parse_filmpalast_cards(resp.text, base)
-    return [{**result, "genre": ""} for result in results[:30]]
+
+def fetch_filmpalast_movies():
+    """Fetch the newest movies from filmpalast.to for the browse grid."""
+    return _first_filmpalast_page("new")
+
+
+def fetch_filmpalast_top_movies():
+    """Fetch FilmPalast's most watched movies for the browse grid."""
+    return _first_filmpalast_page("top")
 
 
 def fetch_filmo_movies():
@@ -1632,14 +1708,33 @@ def fetch_filmo_movies():
     return [{**result, "genre": ""} for result in results]
 
 
-def fetch_kinox_movies():
-    """Fetch the newest cinema movies from kinox for the browse grid."""
+def fetch_filmo_page(page=1):
+    """One page (42 movies) of Filmo's movie list, newest first."""
+    base = "https://filmo.to"
+    url = f"{base}/movies" if page <= 1 else f"{base}/movies?page={int(page)}"
+    resp = GLOBAL_SESSION.get(
+        url,
+        headers={"Accept-Encoding": "gzip, deflate", "Referer": f"{base}/"},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return {
+        "results": [
+            {**result, "genre": ""} for result in _parse_filmo_cards(resp.text, base)
+        ],
+        "has_more": bool(
+            re.search(r"<a\b(?=[^>]*\brel=[\"']next[\"'])", resp.text, re.IGNORECASE)
+        ),
+    }
+
+
+def _fetch_kinox_list(page_name):
     from .models.kinox.series import KINOX_DOMAIN
 
     base = f"https://{KINOX_DOMAIN}"
     try:
         resp = GLOBAL_SESSION.get(
-            f"{base}/Kino-Filme.html",
+            f"{base}/{page_name}",
             headers={"Accept-Encoding": "gzip, deflate", "Referer": f"{base}/"},
             timeout=15,
         )
@@ -1649,7 +1744,18 @@ def fetch_kinox_movies():
         return None
 
     results = _parse_kinox_cards(resp.text, base)
-    return [{**result, "genre": ""} for result in results][:30]
+    return [{**result, "genre": ""} for result in results]
+
+
+def fetch_kinox_movies():
+    """Fetch the newest cinema movies from kinox for the browse grid."""
+    results = _fetch_kinox_list("Kino-Filme.html")
+    return None if results is None else results[:30]
+
+
+def fetch_kinox_popular_movies():
+    """Every movie on Kinox's popular page, about 60, most popular first."""
+    return _fetch_kinox_list("Popular-Movies.html")
 
 
 def _bs_cover(session, base, slug):

@@ -45,6 +45,7 @@ def test_genre_returns_cards_and_encodes_slug(monkeypatch):
             "title": "Example & More",
             "url": "https://filmpalast.to/stream/example",
             "poster_url": "https://filmpalast.to/poster.jpg",
+            "quality": "",
         }
     ]
     assert calls == ["https://filmpalast.to/search/genre/Kom%C3%B6die"]
