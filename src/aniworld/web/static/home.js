@@ -83,6 +83,7 @@
 
   let currentSite = firstSite();
   let downloadedFolders = [];
+  let downloadedKeys = new Set();
   let customPaths = [];
 
   // Open series state
@@ -305,6 +306,32 @@
       .trim();
   }
 
+  // Same rules as media.title_key: the words of a title, order aside
+  const ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12 };
+  const FILLER_WORDS = new Set(["a", "story"]);
+
+  function titleKey(value) {
+    const text = decodeEntities(value || "")
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/(\s*[(\[][^)\]]*[)\]])+\s*$/, "")
+      .replace(/\*[^*]*\*/g, "")
+      .toLowerCase()
+      .replace(/&/g, " and ");
+    const words = (text.match(/[\p{L}\p{N}]+/gu) || []).map((word) =>
+      word in ROMAN ? String(ROMAN[word]) : word
+    );
+    const kept = [];
+    for (let index = 0; index < words.length; index++) {
+      if (words[index] === "episode" && /^\d+$/.test(words[index + 1] || "")) {
+        index++;
+        continue;
+      }
+      if (!FILLER_WORDS.has(words[index])) kept.push(words[index]);
+    }
+    return kept.sort().join(" ");
+  }
+
   function isDecoration(rest) {
     if (!rest) return true;
     if (DECORATION_OPENERS.includes(rest[0])) return true;
@@ -318,6 +345,7 @@
   function isDownloaded(title) {
     const normalized = normalizeTitle(title);
     if (!normalized) return false;
+    if (downloadedKeys.has(titleKey(title))) return true;
     return downloadedFolders.some((folder) => {
       const name = normalizeTitle(folder);
       if (!name.startsWith(normalized)) return false;
@@ -622,6 +650,7 @@
     } catch (e) {
       downloadedFolders = [];
     }
+    downloadedKeys = new Set(downloadedFolders.map(titleKey).filter(Boolean));
   }
 
   /* ===== Series modal ===== */

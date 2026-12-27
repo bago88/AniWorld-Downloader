@@ -203,7 +203,6 @@ def test_movies_inside_collection_folders_count_as_downloaded(downloads):
     assert media.downloaded_folder_names() == [
         "Avengers",
         "Deadpool (2016) [imdbid-tt1431045]",
-        "Fast & Furious (Filmreihe)",
         "Fast & Furious 6 (2013) [imdbid-tt1905041]",
         "Naruto",
     ]
@@ -483,3 +482,39 @@ def test_a_download_skips_a_special_kept_under_another_number(tmp_path):
 
     assert _skip_covered_episode(episode(13)) is True
     assert _skip_covered_episode(episode(14)) is False
+
+
+@pytest.mark.parametrize(
+    "site, owned",
+    [
+        ("Star Wars: Episode 8 - Die letzten Jedi", "Star Wars Die letzten Jedi (2017) [imdbid-tt2527336]"),
+        ("Star Wars: Episode VII - Das Erwachen der Macht", "Star Wars: Das Erwachen der Macht"),
+        ("Star Wars: Episode 9 - Der Aufstieg Skywalkers", "Star Wars Der Aufstieg Skywalkers (2019)"),
+        ("Star Wars: Rogue One", "Rogue One A Star Wars Story (2016) [imdbid-tt3748528]"),
+        ("Star Wars: Episode III - Die Rache der Sith", "Star Wars Episode III - Die Rache der Sith (2005)"),
+    ],
+)
+def test_the_same_words_in_another_order_are_the_same_title(site, owned):
+    assert media.title_key(site) == media.title_key(owned)
+
+
+@pytest.mark.parametrize(
+    "site, owned",
+    [
+        ("Batman", "The Batman (2022)"),
+        ("Fast & Furious", "Fast & Furious 7 (2015)"),
+        ("Star Wars: Episode 8 - Die letzten Jedi", "Star Wars: Episode VII - Das Erwachen der Macht"),
+        ("Star Wars: The Mandalorian and Grogu", "Star Wars (Filmreihe)"),
+        ("Fast & Furious Hobbs & Shaw", "Fast & Furious (2009)"),
+    ],
+)
+def test_other_words_or_numbers_keep_titles_apart(site, owned):
+    assert media.title_key(site) != media.title_key(owned)
+
+
+def test_a_film_series_folder_marks_no_film(monkeypatch):
+    from aniworld.web import jellyfin
+
+    monkeypatch.setattr(media, "library_title_names", lambda: {"Star Wars (Filmreihe)", "Rogue One (2016)"})
+    monkeypatch.setattr(jellyfin, "library_titles", lambda: [])
+    assert media.owned_title_names() == {"Rogue One (2016)"}

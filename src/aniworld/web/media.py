@@ -237,6 +237,41 @@ def _normalise_title(value):
     return " ".join(text.lower().split())
 
 
+# A folder for a film series rather than a film, "Star Wars (Filmreihe)"
+COLLECTION_FOLDER = re.compile(r"\((?:filmreihe|collection|sammlung)\)\s*$", re.IGNORECASE)
+_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
+          "xi": 11, "xii": 12}
+# Spin-offs carry "A Star Wars Story" that sites drop or move to the front
+_FILLER_WORDS = {"a", "story"}
+_TRAILING_DECORATION = re.compile(r"(\s*[(\[][^)\]]*[)\]])+\s*$")
+
+
+def title_key(value):
+    """The words of a title, order aside, for names that list them differently.
+
+    "Star Wars: Episode VIII - Die letzten Jedi" and "Star Wars Die letzten
+    Jedi" give one key, as do "Star Wars: Rogue One" and "Rogue One A Star Wars
+    Story". Numbers and every other word still count, so "Batman" is not "The
+    Batman" and "Fast & Furious" is not part 7.
+    """
+    text = _TRAILING_DECORATION.sub("", str(value).translate(_SMART_QUOTES))
+    text = SITE_TAG.sub("", text).lower().replace("&", " and ")
+    words = re.findall(r"[^\W_]+", text)
+    words = [str(_ROMAN.get(word, word)) for word in words]
+    kept = []
+    skip = False
+    for index, word in enumerate(words):
+        if skip:
+            skip = False
+            continue
+        if word == "episode" and index + 1 < len(words) and words[index + 1].isdigit():
+            skip = True
+            continue
+        if word not in _FILLER_WORDS:
+            kept.append(word)
+    return " ".join(sorted(kept))
+
+
 def _is_decoration(rest):
     """Whether what trails the title is the template's doing, not more title."""
     if not rest:
@@ -471,7 +506,9 @@ def owned_title_names():
     also covers a site listing "John Wick: Chapter 2"."""
     from . import jellyfin
 
-    return library_title_names() | set(jellyfin.library_titles())
+    names = library_title_names() | set(jellyfin.library_titles())
+    # "Star Wars (Filmreihe)" holds films, it is none: it would mark "Star Wars"
+    return {name for name in names if not COLLECTION_FOLDER.search(name)}
 
 
 def downloaded_folder_names():

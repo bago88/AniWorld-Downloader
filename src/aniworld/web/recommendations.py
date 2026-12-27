@@ -277,12 +277,14 @@ class _Owned:
 
     def __init__(self, names):
         self.names = [media._normalise_title(name) for name in names]
+        self.keys = {media.title_key(name) for name in names} - {""}
 
     def __contains__(self, title):
+        key = media.title_key(title or "")
         title = media._normalise_title(title or "")
         if not title:
             return False
-        return any(
+        return key in self.keys or any(
             name.startswith(title) and media._is_decoration(name[len(title) :].lstrip())
             for name in self.names
         )
