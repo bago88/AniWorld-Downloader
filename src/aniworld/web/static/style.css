@@ -913,6 +913,28 @@ body[data-site="htv"] {
   border-radius: 6px;
 }
 
+.series-quality {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.series-quality .quality-tag {
+  background: var(--badge-quality-bg);
+  color: var(--badge-quality-text);
+  font-weight: 700;
+  font-size: 0.75rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.series-release {
+  font-family: monospace;
+  font-size: 0.75rem;
+  margin-top: 4px;
+  word-break: break-all;
+}
+
 .quality-badge {
   position: absolute;
   top: 8px;

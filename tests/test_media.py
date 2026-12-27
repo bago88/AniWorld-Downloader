@@ -184,9 +184,18 @@ def test_folder_names_are_listed(downloads):
     assert media.downloaded_folder_names() == ["Bleach", "Naruto"]
 
 
-def test_loose_files_are_not_listed(downloads):
+def test_loose_files_other_than_videos_are_not_listed(downloads):
     (downloads / "note.txt").write_text("hi")
     assert media.downloaded_folder_names() == []
+
+
+def test_a_movie_kept_as_a_single_file_counts_as_downloaded(downloads):
+    (downloads / "Cash Truck (2021) [imdbid-tt11083552].mkv").write_bytes(b"x")
+    (downloads / "Spider-Man No Way Home (2021).mp4").write_bytes(b"x")
+    assert media.downloaded_folder_names() == [
+        "Cash Truck (2021) [imdbid-tt11083552]",
+        "Spider-Man No Way Home (2021)",
+    ]
 
 
 def test_a_missing_root_is_not_an_error(monkeypatch, tmp_path):

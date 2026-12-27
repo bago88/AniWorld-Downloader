@@ -214,6 +214,7 @@ def series():
                 "genres": getattr(found, "genres", []),
                 "release_year": getattr(found, "release_year", ""),
                 "imdb": getattr(found, "imdb", None) or None,
+                **_release(found),
             }
         )
     except Exception as exc:
@@ -232,6 +233,18 @@ def series():
             )
         logger.exception("Series fetch failed")
         return jsonify({"error": str(exc)}), 500
+
+
+def _release(found):
+    """The release name and quality label, on the movie sites that name them."""
+    try:
+        return {
+            "release": getattr(found, "release_name", "") or "",
+            "quality": getattr(found, "quality", "") or "",
+        }
+    except Exception as exc:
+        logger.warning("Release quality not read: %s", exc)
+        return {"release": "", "quality": ""}
 
 
 def _hentaihaven_series_url(url):

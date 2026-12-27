@@ -263,6 +263,20 @@
   const DECORATION_OPENERS = "([{";
   const DECORATION_SEPARATORS = "-\u2013\u2014_~.";
 
+  // What the short labels of release names mean, for the badge's tooltip
+  function qualityHint(label) {
+    const hints = {
+      CAM: t("quality_hint.cam", "CAM: filmed with a camera in the cinema. Shaky picture, room sound, often heads in the frame."),
+      TS: t("quality_hint.ts", "TS (telesync): filmed in the cinema, sound taken straight from the projection. Weak picture, usable sound."),
+      TC: t("quality_hint.tc", "TC (telecine): copied from the film reel. Better than TS, still far from a proper release."),
+      "2160p": t("quality_hint.2160p", "2160p: 4K Ultra HD."),
+      "1080p": t("quality_hint.1080p", "1080p: Full HD."),
+      "720p": t("quality_hint.720p", "720p: HD."),
+      "480p": t("quality_hint.480p", "480p: SD, DVD quality.")
+    };
+    return hints[label] || label;
+  }
+
   function normalizeTitle(value) {
     return decodeEntities(value || "")
       .replace(/[\u2018\u2019]/g, "'")
@@ -310,7 +324,7 @@
           ? `<div class="subtitle">${esc(item.genre)}</div>`
           : "";
         const quality = item.quality
-          ? `<span class="quality-badge">${esc(item.quality)}</span>`
+          ? `<span class="quality-badge" title="${esc(qualityHint(item.quality))}">${esc(item.quality)}</span>`
           : "";
         return `
           <div class="poster-card" data-url="${esc(item.url)}">
@@ -689,6 +703,12 @@
       if (series.poster_url) el("seriesPoster").src = series.poster_url;
       el("seriesGenres").textContent = (series.genres || []).join(", ");
       el("seriesYear").textContent = series.release_year || "";
+      const qualityBox = el("seriesQuality");
+      qualityBox.hidden = !series.quality;
+      qualityBox.innerHTML = series.quality
+        ? `<span class="quality-tag">${esc(series.quality)}</span> ${esc(qualityHint(series.quality))}` +
+          (series.release ? `<div class="series-release">${esc(series.release)}</div>` : "")
+        : "";
       el("seriesDesc").textContent = series.description || "";
 
       seasons = seasonData.seasons || [];

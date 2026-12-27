@@ -340,3 +340,32 @@ def test_the_site_rows_and_buttons_are_only_there_when_enabled(client, monkeypat
     monkeypatch.setenv("ANIWORLD_BROWSE_MORE", "1")
     html = client.get("/").get_data(as_text=True)
     assert all(key in html for key in keys)
+
+
+# ---------------------------------------------------------------------------
+# Quality of an opened movie, read from the page the dialog loads anyway
+# ---------------------------------------------------------------------------
+def test_filmpalast_names_the_release_of_a_movie(monkeypatch):
+    from aniworld.models.filmpalast_to.episode import FilmPalastEpisode
+
+    movie = FilmPalastEpisode("https://filmpalast.to/stream/david-2025")
+    page = (
+        '<span id="release_text" style="vertical-align: top;" class="rb">'
+        "David.2025.German.DL.1080p.BluRay.x264-TM\u200b&nbsp;&nbsp;<a href=x>"
+    )
+    monkeypatch.setattr(type(movie), "_html", property(lambda self: page))
+    assert movie.release_name == "David.2025.German.DL.1080p.BluRay.x264-TM"
+    assert movie.quality == "1080p"
+
+
+def test_filmo_takes_the_best_resolution_of_its_hosters(monkeypatch):
+    from aniworld.models.filmo_to.episode import FilmoEpisode
+
+    movie = FilmoEpisode("https://filmo.to/movies/lol")
+    chips = "".join(
+        f'<span class="provider-chip__metadata-tag">{tag}</span>'
+        for tag in ("WEB", "720p", "WEB", "1080p")
+    )
+    movie.__dict__["_html"] = chips
+    assert movie.release_name == "WEB 720p 1080p"
+    assert movie.quality == "1080p"

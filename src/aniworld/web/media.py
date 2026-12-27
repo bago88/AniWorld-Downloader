@@ -373,7 +373,10 @@ def downloaded_episode_urls(series, episodes):
 
 
 def downloaded_folder_names():
-    """Folder names present in any download root, used for the 'downloaded' badge."""
+    """Title names present in any download root, used for the 'downloaded' badge:
+    folders, and movies kept as a single video file without a folder."""
+    from .library import VIDEO_EXTENSIONS
+
     names = set()
     for base in paths.scan_bases():
         if not base.is_dir():
@@ -382,7 +385,13 @@ def downloaded_folder_names():
             entries = list(base.iterdir())
         except OSError:
             continue
-        names.update(entry.name for entry in entries if entry.is_dir())
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            if entry.is_dir():
+                names.add(entry.name)
+            elif entry.suffix.lower() in VIDEO_EXTENSIONS:
+                names.add(entry.stem)
     return sorted(names)
 
 

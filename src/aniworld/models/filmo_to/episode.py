@@ -116,6 +116,23 @@ class FilmoEpisode:
             raise CaptchaRequired(f"Filmo requires verification: {self.url}")
         return response.text
 
+    @property
+    def release_name(self):
+        """The quality tags the hosters are listed with, e.g. "WEB 720p"."""
+        tags = re.findall(r'provider-chip__metadata-tag">\s*([^<]+?)\s*<', self._html)
+        return " ".join(dict.fromkeys(tags))
+
+    @property
+    def quality(self):
+        """The best resolution a hoster offers, or the cinema source if none."""
+        from ...search import release_quality
+
+        tags = self.release_name.split()
+        for resolution in ("2160p", "1080p", "720p", "480p"):
+            if resolution in (tag.lower() for tag in tags):
+                return resolution
+        return release_quality(self.release_name)
+
     @cached_property
     def _page(self):
         return _MoviePage(self._html)

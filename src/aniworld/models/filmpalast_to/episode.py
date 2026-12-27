@@ -237,6 +237,18 @@ class FilmPalastEpisode:
         return self.__imdb_rating
 
     @property
+    def release_name(self):
+        """The scene release name the page names, e.g. "Film.2025.German.1080p.WEB"."""
+        match = re.search(r'id="release_text"[^>]*>([^<&]*)', self._html)
+        return match.group(1).replace("\u200b", "").strip() if match else ""
+
+    @property
+    def quality(self):
+        from ...search import release_quality
+
+        return release_quality(self.release_name)
+
+    @property
     def provider_data(self):
         if self.__provider_data is None:
             self.__provider_data = self.__extract_provider_data()
