@@ -1090,6 +1090,59 @@
           </div>
           <p class="hint" id="webhookTestBody" hidden></p>
         </section>
+
+        <section class="card">
+          <h2 data-i18n="settings.jellyfin">Jellyfin</h2>
+          <label class="checkbox">
+            <input type="checkbox" id="jellyfin" data-setting="jellyfin" />
+            <span data-i18n="settings.jellyfin.enabled">Tell Jellyfin about finished downloads</span>
+          </label>
+          <p class="hint" data-i18n="settings.jellyfin.hint">
+            After each finished download Jellyfin rescans just that series or movie folder, so new episodes show up
+            without a full library scan. The watched progress of the user below can be used by other pages.
+          </p>
+
+          <div class="control-row">
+            <label class="field">
+              <span class="field-label" data-i18n="settings.jellyfin.url">Server URL</span>
+              <input type="text" id="jellyfinUrl" autocomplete="off" spellcheck="false"
+                placeholder="http://jellyfin:8096" />
+            </label>
+            <label class="field">
+              <span class="field-label" data-i18n="settings.jellyfin.api_key">API key</span>
+              <input type="password" id="jellyfinApiKey" autocomplete="new-password" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span class="field-label" data-i18n="settings.jellyfin.user">User</span>
+              <input type="text" id="jellyfinUser" autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
+
+          <div class="control-row">
+            <label class="field">
+              <span class="field-label" data-i18n="settings.jellyfin.path_map">Path mapping (optional)</span>
+              <input type="text" id="jellyfinPathMap" autocomplete="off" spellcheck="false"
+                placeholder="/anime-library=/Daten/Serien/Anime|/filme-library=/Daten/Filme" />
+            </label>
+          </div>
+          <p class="hint" data-i18n="settings.jellyfin.path_map_hint">
+            When Jellyfin sees the downloads under another path, write each folder as "path here=path in Jellyfin",
+            several separated by "|". Paths without a match are sent as they are.
+          </p>
+          <p class="hint" data-i18n="settings.jellyfin.secret_hint">
+            Saved to your .env, so it stays after a restart. The API key (Jellyfin dashboard, API Keys) is never shown
+            again once saved: leave the dots alone to keep it, or type over them to replace it.
+          </p>
+
+          <div class="action-row">
+            <button class="btn btn-primary" id="saveJellyfinBtn" data-i18n="common.save">Save</button>
+            <button class="btn btn-secondary" id="testJellyfinBtn" data-i18n="settings.jellyfin.test">
+              Save and test connection
+            </button>
+            <span id="jellyfinStatus" class="status-pill"></span>
+          </div>
+          <p class="hint" id="jellyfinTestDetail" hidden></p>
+        </section>
       </section>
 
       <section class="settings-pane" id="pane-administration" role="tabpanel" aria-labelledby="tab-administration"
@@ -1103,7 +1156,7 @@
           </p>
           <p class="hint" data-i18n="settings.export_secrets">
             Passwords and tokens are left out on purpose: the Discord bot token, the webhook URL and headers,
-            the OIDC client secret and any admin password stay where they are.
+            the Jellyfin API key, the OIDC client secret and any admin password stay where they are.
           </p>
           <div class="action-row">
             <a class="btn btn-primary" href="{{ url_for('api.export_env') }}">
