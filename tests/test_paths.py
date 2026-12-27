@@ -158,3 +158,12 @@ def test_separation_multiplies_every_root(monkeypatch, tmp_path):
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
     db.add_custom_path("Movies", str(tmp_path / "movies"))
     assert len(paths.scan_bases()) == 2 * len(paths.ALL_LANG_FOLDERS)
+
+
+@pytest.mark.parametrize(
+    "language", ["../../etc", "a/b", "..", "C:\\x", "German Dub/../../x", ""]
+)
+def test_an_odd_language_never_leaves_the_download_root(language, tmp_path):
+    folder = paths.lang_folder_for(language)
+    assert "/" not in folder and "\\" not in folder and ".." not in folder
+    assert (tmp_path / folder).resolve().parent == tmp_path.resolve()

@@ -39,6 +39,30 @@ def test_queueing_never_starts_a_real_worker_thread(client):
     assert running == [], f"a queue worker outlived the request: {running}"
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("language", "../../etc"),
+        ("language", "a/b"),
+        ("language", ""),
+        ("language", 5),
+        ("language", "x" * 41),
+        ("provider", "../VOE"),
+    ],
+)
+def test_a_language_or_provider_with_path_characters_is_refused(client, field, value):
+    body = {
+        "title": "Naruto",
+        "series_url": "https://aniworld.to/anime/stream/naruto",
+        "episodes": ["https://x/ep1"],
+        "language": "German Sub",
+        "provider": "Vidoza",
+        field: value,
+    }
+    assert client.post("/api/download", json=body).status_code == 400
+    assert db.get_queue() == []
+
+
 def test_a_download_lands_in_the_queue(client):
     response = client.post(
         "/api/download",

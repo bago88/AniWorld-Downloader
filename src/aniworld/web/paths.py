@@ -1,6 +1,7 @@
 """Download path resolution shared by the worker, the library and the API."""
 
 import os
+import re
 from pathlib import Path
 
 from . import db
@@ -21,8 +22,15 @@ def lang_separation_enabled():
 
 
 def lang_folder_for(language):
-    """Folder name for a language label, e.g. 'German Dub' -> 'german-dub'."""
-    return LANG_FOLDERS.get(language, str(language).lower().replace(" ", "-"))
+    """Folder name for a language label, e.g. 'German Dub' -> 'german-dub'.
+
+    Any other label becomes one plain folder name, so it can never point
+    outside the download root.
+    """
+    if language in LANG_FOLDERS:
+        return LANG_FOLDERS[language]
+    folder = re.sub(r"[^a-z0-9]+", "-", str(language).lower()).strip("-")
+    return folder or "other"
 
 
 def expand(raw):

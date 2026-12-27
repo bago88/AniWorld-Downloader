@@ -45,6 +45,16 @@ def register(bp):
     )
 
 
+def _plain_label(value):
+    """A language or provider name: short text without path characters."""
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 40
+        and value.isprintable()
+        and not any(char in value for char in "/\\.")
+    )
+
+
 def start_download():
     data = request.get_json(silent=True) or {}
     episodes = data.get("episodes") or []
@@ -53,6 +63,8 @@ def start_download():
 
     language = data.get("language", "German Dub")
     provider = data.get("provider", "VOE")
+    if not _plain_label(language) or not _plain_label(provider):
+        return jsonify({"error": "language and provider must be plain names"}), 400
     # Self-hosted sites only carry English Sub, the setting would lock them out
     if (
         language == "English Sub"
