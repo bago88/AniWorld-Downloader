@@ -246,6 +246,9 @@
       "settings.imdb_match": "Vorhandene Serien über die IMDb-Nummer erkennen",
       "settings.imdb_match_hint":
         "AniWorld und S.to führen eine Serie oft unter anderem Namen als dein Ordner, Overgeared zum Beispiel als „Tempal: Item no Chikara“. Für Kacheln ohne Haken wird dann einmal die Serienseite gelesen und ihre IMDb-Nummer mit den Nummern in deinen Ordnernamen verglichen. Höchstens 40 Seiten pro Ansicht, das Ergebnis wird gespeichert.",
+      "settings.movie_fallback": "Bei Fehlern einen Film von einer anderen Filmseite laden",
+      "settings.movie_fallback_hint":
+        "Scheitert ein Film auf allen Hostern seiner Seite, werden MegaKino, Filmo, FilmPalast und Kinox nach demselben Titel durchsucht. Ein einzelner Treffer mit gleichem Titel, eine Fortsetzungsnummer darf fehlen, kommt neu in die Warteschlange. Jede Seite wird einmal versucht.",
       "settings.browse_more": "Mehr neue und beliebte Titel laden",
       "settings.browse_more_hint":
         "Unter den neuen und beliebten Reihen auf der Startseite erscheint ein Knopf „Mehr laden“, je 30 Titel auf einmal. Neue Animes gehen mit den Jahreslisten von AniWorld weiter (nächstes, dieses und letztes Jahr, innerhalb eines Jahres alphabetisch), beliebte Animes und Serien mit dem Rest der Beliebt-Seite, FilmPalast und Filmo mit ihren nächsten Seiten. FilmPalast und Kinox bekommen außerdem eine Reihe mit beliebten Filmen.",

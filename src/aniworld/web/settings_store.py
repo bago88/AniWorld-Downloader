@@ -237,6 +237,11 @@ def browse_more_enabled():
     return _flag("ANIWORLD_BROWSE_MORE")
 
 
+def movie_fallback_enabled():
+    """A film that failed on every hoster is queued again from another film site."""
+    return _flag("ANIWORLD_MOVIE_FALLBACK")
+
+
 def imdb_match_enabled():
     """Home page titles count as owned by the IMDb id on their series page."""
     return _flag("ANIWORLD_IMDB_MATCH")
@@ -670,6 +675,7 @@ def read_settings():
         "queue_move_ends": queue_move_ends_enabled(),
         "browse_more": browse_more_enabled(),
         "imdb_match": imdb_match_enabled(),
+        "movie_fallback": movie_fallback_enabled(),
         "default_language": default_language(),
         "anime_language": anime_language_setting(),
         "available_languages": list(LANG_LABELS.values()),
@@ -734,6 +740,7 @@ _BOOL_SETTINGS = {
     "queue_move_ends": "ANIWORLD_QUEUE_MOVE_ENDS",
     "browse_more": "ANIWORLD_BROWSE_MORE",
     "imdb_match": "ANIWORLD_IMDB_MATCH",
+    "movie_fallback": "ANIWORLD_MOVIE_FALLBACK",
     "download_controls": "ANIWORLD_DOWNLOAD_CONTROLS",
     "missing_page": "ANIWORLD_MISSING_PAGE",
     "missing_auto_scan": "ANIWORLD_MISSING_AUTO_SCAN",
@@ -968,6 +975,7 @@ def _env_sections():
                 ),
                 ("ANIWORLD_BROWSE_MORE", _one_or_zero(browse_more_enabled())),
                 ("ANIWORLD_IMDB_MATCH", _one_or_zero(imdb_match_enabled())),
+                ("ANIWORLD_MOVIE_FALLBACK", _one_or_zero(movie_fallback_enabled())),
                 ("ANIWORLD_MISSING_PAGE", _one_or_zero(missing_page_enabled())),
                 (
                     "ANIWORLD_MISSING_AUTO_SCAN",

@@ -16,7 +16,7 @@ from ..logger import get_logger
 from ..models.common.common import progress_for_queue_item
 from ..models.common.download_control import download_pause
 from ..providers import normalize_url, resolve_provider
-from . import db, eta, jellyfin, library, paths, storage, webhook
+from . import db, eta, jellyfin, library, movie_fallback, paths, storage, webhook
 from .media import mangafire_format
 
 logger = get_logger(__name__)
@@ -710,6 +710,8 @@ def _finish(item, errors):
 
     if status == "completed" and item.get("source") == "discord":
         _notify_discord(item, failed=failed)
+    if status == "failed":
+        movie_fallback.after_failure(item)
     return status
 
 

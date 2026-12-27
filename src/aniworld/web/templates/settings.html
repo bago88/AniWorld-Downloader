@@ -236,6 +236,16 @@
           </p>
 
           <label class="checkbox">
+            <input type="checkbox" id="movieFallback" data-setting="movie_fallback" />
+            <span data-i18n="settings.movie_fallback">Try another film site when a film fails</span>
+          </label>
+          <p class="hint" data-i18n="settings.movie_fallback_hint">
+            When a film fails on every hoster of its site, MegaKino, Filmo, FilmPalast and Kinox are searched for the
+            same title. A single hit with the same title, give or take a sequel number, is queued again. Each site is
+            tried once.
+          </p>
+
+          <label class="checkbox">
             <input type="checkbox" id="browseMore" data-setting="browse_more" data-reload="1" />
             <span data-i18n="settings.browse_more">Load more new and popular titles</span>
           </label>
