@@ -1,8 +1,9 @@
 """AutoSync.
 
-On a schedule it pulls aniworld's newest-episodes list and looks for titles you
-already have on disk. A hit queues the missing episodes of that series, so a
-series you started stays complete without tracking it by hand.
+On a schedule it pulls aniworld's newest-episodes list, and serienstream.to's
+when that is switched on, and looks for titles you already have on disk. A hit
+queues the missing episodes of that series, so a series you started stays
+complete without tracking it by hand.
 
 The schedule is either an interval (every 24 hours by default) or fixed times
 in cron form ("every monday and friday at 22:00"). See schedule.py.
@@ -21,11 +22,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-from ..config import LANG_CODE_MAP, LANG_KEY_MAP, LANG_LABELS
+from ..config import LANG_CODE_MAP, LANG_KEY_MAP, LANG_LABELS, STO_HOST_RE, is_sto_host
 from ..logger import get_logger
-from ..models.common.numbering import downloaded_episode_owners, episode_is_downloaded
+from ..models.common.numbering import (
+    _read_sources,
+    downloaded_episode_owners,
+    episode_is_downloaded,
+)
 from ..providers import normalize_url, resolve_provider
-from ..search import fetch_new_episodes
+from ..search import fetch_new_episodes, fetch_new_sto_episodes
 from . import db, paths, schedule
 from .media import BADGE_ORDER, episode_files_in_folder, folder_matches_title
 from .net_errors import is_transient
@@ -36,6 +41,7 @@ from .settings_store import (
     autosync_mode,
     autosync_new_only,
     autosync_schedule_description,
+    autosync_sto,
 )
 
 logger = get_logger(__name__)
@@ -60,7 +66,8 @@ RETRY_AFTER_FAILURE = timedelta(minutes=30)
 # these pauses (seconds) before that series counts as failed for this run
 SERIES_RETRY_DELAYS = (20, 60)
 
-# aniworld tags each row with the flag graphic of its language
+# aniworld tags each row with the flag graphic of its language, s.to uses the
+# same names for its two dubs
 FLAG_TO_LABEL = {
     "german": "German Dub",
     "english": "English Dub",
@@ -145,16 +152,30 @@ def languages_from_probe(episode_path):
     return found
 
 
-def _first_video_file(folder):
+def _video_files(folder):
     from .library import VIDEO_EXTENSIONS
 
     try:
         for file in sorted(folder.rglob("*")):
             if file.suffix.lower() in VIDEO_EXTENSIONS and file.is_file():
-                return file
+                yield file
     except OSError:
         pass
-    return None
+
+
+def _source_urls(folder):
+    """Source URL of every tagged file. The tags are cached, so only files that
+    are new or changed since the last run get probed."""
+    sources = _read_sources(_video_files(folder)).values()
+    return [url for url in sources if isinstance(url, str)]
+
+
+def _from_sto(source_urls):
+    """Whether a folder belongs to s.to rather than aniworld, going by most of its
+    tagged files. None if there are none or both sites have equally many."""
+    sto = sum(is_sto_host(url) for url in source_urls)
+    other = len(source_urls) - sto
+    return None if sto == other else sto > other
 
 
 def detect_languages(folder, lang_folder=None):
@@ -168,7 +189,7 @@ def detect_languages(folder, lang_folder=None):
             if name == lang_folder:
                 return {label}
 
-    sample = _first_video_file(folder)
+    sample = next(_video_files(folder), None)
     return languages_from_probe(sample) if sample else set()
 
 
@@ -230,7 +251,33 @@ def _numbers(episode_url):
     return (int(match.group(1) or 0), int(match.group(2))) if match else None
 
 
-def find_candidates():
+def _fetch_feeds(failed_feeds):
+    """Every enabled feed in one list. A site that is down only drops its own."""
+    feeds = [("aniworld.to", fetch_new_episodes)]
+    if autosync_sto():
+        feeds.append(("s.to", fetch_new_sto_episodes))
+
+    episodes = []
+    failed = []
+    for site, fetch in feeds:
+        entries = fetch()
+        if entries is None:
+            logger.error("AutoSync: could not fetch the newest episodes from %s", site)
+            failed.append(site)
+        else:
+            episodes.extend(entries)
+    if len(failed) == len(feeds):
+        raise RuntimeError(
+            "Could not read the newest episodes from "
+            + " and ".join(failed)
+            + ", see the log."
+        )
+    if failed_feeds is not None:
+        failed_feeds.extend(failed)
+    return episodes
+
+
+def find_candidates(failed_feeds=None):
     """One candidate per copy of a series that the feed has new episodes for.
 
     Matching is done on folder names rather than by rendering the naming
@@ -240,15 +287,17 @@ def find_candidates():
     or in two libraries. Every copy is its own download with its own language,
     so every copy gets its own candidate rather than the first match standing in
     for all of them.
+
+    Feeds that could not be fetched are appended to failed_feeds.
     """
-    episodes = fetch_new_episodes()
-    if episodes is None:
-        raise RuntimeError(
-            "Could not read the newest episodes from aniworld.to, see the log."
-        )
+    episodes = _fetch_feeds(failed_feeds)
 
     folders = _library_folders()
-    excluded = db.excluded_series_urls()
+    # The feed always says serienstream.to, an exclusion may name a mirror or alias
+    excluded = {
+        STO_HOST_RE.sub(r"\1serienstream.to", normalize_url(url), count=1)
+        for url in db.excluded_series_urls()
+    }
 
     # A series shows up once per new episode. Collapse the feed first, keeping
     # every URL so the "only new episodes" mode has the full set, and merging
@@ -292,6 +341,27 @@ def find_candidates():
                     "lang_folder": lang_folder,
                     "root_name": root_name,
                 }
+            )
+
+    # An anime and a show of the same name both match one folder. Queueing
+    # either could fill it with the wrong series, so neither is, unless the
+    # files tell which site the folder belongs to.
+    series_per_folder = {}
+    for found in candidates:
+        series_per_folder.setdefault(found["folder"], set()).add(found["series_url"])
+    for folder, series_urls in series_per_folder.items():
+        from_sto = _from_sto(_source_urls(folder)) if len(series_urls) > 1 else None
+        if from_sto is not None:
+            # _handle() skips the series from the other site
+            series_per_folder[folder] = {
+                url for url in series_urls if is_sto_host(url) == from_sto
+            }
+    for found in candidates:
+        if len(series_per_folder[found["folder"]]) > 1:
+            found["skip_reason"] = (
+                "This folder matches more than one series in the newest episodes: "
+                + ", ".join(sorted(series_per_folder[found["folder"]]))
+                + "."
             )
     return candidates
 
@@ -410,6 +480,20 @@ def _handle(candidate, provider_name):
     series_url = normalize_url(candidate["series_url"])
     report = {"title": title, "series_url": series_url, "where": _where(candidate)}
 
+    if candidate.get("skip_reason"):
+        return {**report, "status": "skipped", "reason": candidate["skip_reason"]}
+
+    # Files tagged with their source URL tell an aniworld copy from an s.to one
+    sources = _source_urls(candidate["folder"])
+    from_sto = _from_sto(sources)
+    if from_sto is not None and from_sto != is_sto_host(series_url):
+        site = "S.to" if from_sto else "aniworld.to"
+        return {
+            **report,
+            "status": "skipped",
+            "reason": f"The files in this folder came from another site ({site}).",
+        }
+
     have_languages = detect_languages(candidate["folder"], candidate["lang_folder"])
     if not have_languages:
         # Guessing here could pull a whole series in a language you never watch
@@ -464,6 +548,12 @@ def _handle(candidate, provider_name):
             if url not in feed_episodes or language in feed_episodes[url]
         ]
 
+    # Episodes this folder already has from the other site are not missing
+    held = {
+        _numbers(url) for url in sources if is_sto_host(url) != is_sto_host(series_url)
+    } - {None}
+    missing = [url for url in missing if _numbers(url) not in held]
+
     if ambiguous:
         report["reason"] = (
             f"Skipped {len(ambiguous)} episode(s) with ambiguous filenames in this folder."
@@ -517,8 +607,9 @@ def run_cycle():
     try:
         provider_name = _default_provider()
         rows = []
+        failed_feeds = []
         try:
-            candidates = find_candidates()
+            candidates = find_candidates(failed_feeds)
         except Exception as exc:
             logger.error("AutoSync: %s", exc)
             report = {
@@ -534,6 +625,16 @@ def run_cycle():
             )
             return report
 
+        for site in failed_feeds:
+            rows.append(
+                {
+                    "title": site,
+                    "series_url": "",
+                    "where": "",
+                    "status": "error",
+                    "reason": f"Could not fetch the newest episodes from {site}.",
+                }
+            )
         for candidate in candidates:
             try:
                 rows.append(_handle_with_retries(candidate, provider_name))
