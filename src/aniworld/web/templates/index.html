@@ -250,6 +250,13 @@
         </label>
       </div>
 
+      <div class="size-estimate" id="sizeEstimateRow" hidden>
+        <button class="btn btn-ghost" id="sizeEstimateBtn" type="button" data-i18n="index.size_estimate"
+          data-i18n-title="index.size_estimate_hint"
+          title="Measure the stream of one episode per season, nothing is downloaded">Estimate size</button>
+        <span class="size-estimate-out" id="sizeEstimateOut"></span>
+      </div>
+
       <div class="control-row" id="mangaFireRow" hidden>
         <label class="field">
           <span class="field-label" data-i18n="index.format">Format</span>
@@ -322,6 +329,7 @@
     "SHOW_ALL_LANGUAGES": show_all_languages,
     "ENGLISH_SUB_DISABLED": english_sub_disabled,
     "WATCHLIST_ENABLED": watchlist_enabled,
+    "SIZE_ESTIMATE_ENABLED": size_estimate_enabled,
     "GENRE_SITES": genre_sites | list,
     "AUTOSYNC_ENABLED": autosync_enabled and is_admin,
     "STATIC_PROVIDERS": supported_providers | list,

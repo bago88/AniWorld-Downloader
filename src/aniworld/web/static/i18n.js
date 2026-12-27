@@ -67,6 +67,14 @@
       "index.episodes_failed": "Episoden konnten nicht geladen werden.",
       "index.not_available": "[Nicht verfügbar]",
       "index.not_released": "noch nicht erschienen",
+      "index.size_estimate": "Größe schätzen",
+      "index.size_estimate_hint": "Misst je Staffel den Stream einer Folge, es wird nichts heruntergeladen",
+      "index.size_measuring": "wird gemessen …",
+      "index.size_unknown": "Größe unbekannt",
+      "index.size_progress": "Staffel {n} von {total} …",
+      "index.size_failed": "Die Größe ließ sich nicht ermitteln.",
+      "index.size_partly": "({n} ohne Angabe)",
+      "index.size_total": "Gesamt ≈ {size}",
       "index.season": "Staffel",
       "index.movies": "Filme",
       "index.chapter": "Kapitel",
@@ -249,6 +257,9 @@
       "settings.movie_fallback": "Bei Fehlern einen Film von einer anderen Filmseite laden",
       "settings.movie_fallback_hint":
         "Scheitert ein Film auf allen Hostern seiner Seite, werden MegaKino, Filmo, FilmPalast und Kinox nach demselben Titel durchsucht. Ein einzelner Treffer mit gleichem Titel, eine Fortsetzungsnummer darf fehlen, kommt neu in die Warteschlange. Jede Seite wird einmal versucht.",
+      "settings.size_estimate": "Downloadgröße auf der Titelseite schätzen",
+      "settings.size_estimate_hint":
+        "Ein Knopf auf der Titelseite löst je Staffel den Stream der ersten Folge auf und misst ihn, ohne ihn herunterzuladen. Die Staffel zeigt diese Größe mal ihre Folgenzahl, dazu kommt eine Gesamtsumme.",
       "settings.browse_more": "Mehr neue und beliebte Titel laden",
       "settings.browse_more_hint":
         "Unter den neuen und beliebten Reihen auf der Startseite erscheint ein Knopf „Mehr laden“, je 30 Titel auf einmal. Neue Animes gehen mit den Jahreslisten von AniWorld weiter (nächstes, dieses und letztes Jahr, innerhalb eines Jahres alphabetisch), beliebte Animes und Serien mit dem Rest der Beliebt-Seite, FilmPalast und Filmo mit ihren nächsten Seiten. FilmPalast und Kinox bekommen außerdem eine Reihe mit beliebten Filmen.",

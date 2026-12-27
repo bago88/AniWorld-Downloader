@@ -28,6 +28,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["browse_more"] is False
     assert settings["imdb_match"] is False
     assert settings["movie_fallback"] is False
+    assert settings["size_estimate"] is False
     assert settings["missing_page"] is False
     assert settings["recommendations"] is False
     assert settings["watchlist"] is False
@@ -83,6 +84,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("browse_more", "ANIWORLD_BROWSE_MORE"),
         ("imdb_match", "ANIWORLD_IMDB_MATCH"),
         ("movie_fallback", "ANIWORLD_MOVIE_FALLBACK"),
+        ("size_estimate", "ANIWORLD_SIZE_ESTIMATE"),
         ("missing_page", "ANIWORLD_MISSING_PAGE"),
         ("recommendations", "ANIWORLD_RECOMMENDATIONS"),
         ("watchlist", "ANIWORLD_WATCHLIST"),

@@ -242,6 +242,11 @@ def movie_fallback_enabled():
     return _flag("ANIWORLD_MOVIE_FALLBACK")
 
 
+def size_estimate_enabled():
+    """A button on a title page that estimates the download size per season."""
+    return _flag("ANIWORLD_SIZE_ESTIMATE")
+
+
 def imdb_match_enabled():
     """Home page titles count as owned by the IMDb id on their series page."""
     return _flag("ANIWORLD_IMDB_MATCH")
@@ -676,6 +681,7 @@ def read_settings():
         "browse_more": browse_more_enabled(),
         "imdb_match": imdb_match_enabled(),
         "movie_fallback": movie_fallback_enabled(),
+        "size_estimate": size_estimate_enabled(),
         "default_language": default_language(),
         "anime_language": anime_language_setting(),
         "available_languages": list(LANG_LABELS.values()),
@@ -741,6 +747,7 @@ _BOOL_SETTINGS = {
     "browse_more": "ANIWORLD_BROWSE_MORE",
     "imdb_match": "ANIWORLD_IMDB_MATCH",
     "movie_fallback": "ANIWORLD_MOVIE_FALLBACK",
+    "size_estimate": "ANIWORLD_SIZE_ESTIMATE",
     "download_controls": "ANIWORLD_DOWNLOAD_CONTROLS",
     "missing_page": "ANIWORLD_MISSING_PAGE",
     "missing_auto_scan": "ANIWORLD_MISSING_AUTO_SCAN",
@@ -976,6 +983,7 @@ def _env_sections():
                 ("ANIWORLD_BROWSE_MORE", _one_or_zero(browse_more_enabled())),
                 ("ANIWORLD_IMDB_MATCH", _one_or_zero(imdb_match_enabled())),
                 ("ANIWORLD_MOVIE_FALLBACK", _one_or_zero(movie_fallback_enabled())),
+                ("ANIWORLD_SIZE_ESTIMATE", _one_or_zero(size_estimate_enabled())),
                 ("ANIWORLD_MISSING_PAGE", _one_or_zero(missing_page_enabled())),
                 (
                     "ANIWORLD_MISSING_AUTO_SCAN",

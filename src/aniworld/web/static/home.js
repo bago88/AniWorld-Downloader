@@ -779,6 +779,7 @@
     const fixed = fixedStream(url);
     const manga = isMangaFire(url);
     languageProviderRow.hidden = Boolean(fixed) || manga;
+    resetSizeEstimate(!window.SIZE_ESTIMATE_ENABLED || Boolean(fixed) || manga);
     mangaFireRow.hidden = !manga;
     // Only these sites report which episodes are already on disk
     downloadMissingBtn.hidden = !["aniworld", "sto"].includes(currentSite);
@@ -910,7 +911,7 @@
       section.dataset.index = String(index);
       section.innerHTML = `
         <div class="season-header${index === 0 ? " expanded" : ""}">
-          <span class="season-label"><span class="arrow">&#9654;</span> ${esc(seasonLabel(season))}${season.downloaded ? ' <span class="ep-done">&#10003;</span>' : ""}</span>
+          <span class="season-label"><span class="arrow">&#9654;</span> ${esc(seasonLabel(season))}${season.downloaded ? ' <span class="ep-done">&#10003;</span>' : ""} <span class="season-size" id="seasonSize-${index}"></span></span>
           <label class="checkbox" style="margin:0">
             <input type="checkbox" data-season-all="${index}" />
             <span>${t("index.all", "All")}</span>
@@ -924,6 +925,81 @@
 
     return loadEpisodes(0, token);
   }
+
+  /* ===== Download size estimate ===== */
+  const sizeEstimateRow = el("sizeEstimateRow");
+  const sizeEstimateBtn = el("sizeEstimateBtn");
+  const sizeEstimateOut = el("sizeEstimateOut");
+  let sizeToken = 0;
+
+  function formatSize(bytes) {
+    const gigabytes = bytes / 2 ** 30;
+    if (gigabytes >= 1) {
+      return `${gigabytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
+    }
+    return `${Math.round(bytes / 2 ** 20)} MB`;
+  }
+
+  function resetSizeEstimate(hidden) {
+    sizeToken++;
+    sizeEstimateRow.hidden = hidden;
+    sizeEstimateBtn.disabled = false;
+    sizeEstimateOut.textContent = "";
+  }
+
+  function showSeasonSize(index, text) {
+    const target = el(`seasonSize-${index}`);
+    if (target) target.textContent = text;
+  }
+
+  async function measureSeason(index, token) {
+    const episodes = (await loadEpisodes(index)).filter((episode) => episode.released !== false && episode.url);
+    if (token !== sizeToken || !episodes.length) return null;
+    showSeasonSize(index, t("index.size_measuring", "measuring..."));
+    const query = new URLSearchParams({
+      url: episodes[0].url,
+      language: languageSelect.value,
+      provider: providerSelect.value
+    });
+    try {
+      const data = await apiFetch(`/api/download-size?${query}`);
+      const bytes = data.bytes * episodes.length;
+      const height = data.height ? `, ${data.height}p` : "";
+      showSeasonSize(index, `≈ ${formatSize(bytes)}${height}`);
+      return bytes;
+    } catch (error) {
+      showSeasonSize(index, t("index.size_unknown", "size unknown"));
+      return 0;
+    }
+  }
+
+  async function estimateSizes() {
+    const token = ++sizeToken;
+    sizeEstimateBtn.disabled = true;
+    let total = 0;
+    let missed = 0;
+    // One season after another: each one resolves a hoster link on the site
+    for (let index = 0; index < seasons.length; index++) {
+      if (token !== sizeToken) return;
+      sizeEstimateOut.textContent = t("index.size_progress", "Season {n} of {total}...", {
+        n: index + 1,
+        total: seasons.length
+      });
+      const bytes = await measureSeason(index, token);
+      if (bytes === 0) missed++;
+      total += bytes || 0;
+    }
+    if (token !== sizeToken) return;
+    sizeEstimateBtn.disabled = false;
+    if (!total) {
+      sizeEstimateOut.textContent = t("index.size_failed", "The size could not be determined.");
+      return;
+    }
+    const partly = missed ? ` ${t("index.size_partly", "({n} without size)", { n: missed })}` : "";
+    sizeEstimateOut.textContent = t("index.size_total", "Total ≈ {size}", { size: formatSize(total) }) + partly;
+  }
+
+  sizeEstimateBtn.addEventListener("click", estimateSizes);
 
   function episodesUrl(season) {
     let url = `/api/episodes?url=${encodeURIComponent(season.url || seriesUrl)}`;
@@ -1026,9 +1102,11 @@
     const allDone = episodes.every(
       (episode) => episode.downloaded || episode.released === false
     );
+    const size = el(`seasonSize-${index}`);
     label.innerHTML =
       `<span class="arrow">&#9654;</span> ${esc(seasonLabel(seasons[index], episodes.length))}` +
-      (allDone ? ' <span class="ep-done">&#10003;</span>' : "");
+      (allDone ? ' <span class="ep-done">&#10003;</span>' : "") +
+      ` <span class="season-size" id="seasonSize-${index}">${esc(size ? size.textContent : "")}</span>`;
   }
 
   accordion.addEventListener("click", async (event) => {

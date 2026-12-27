@@ -932,6 +932,23 @@ body[data-site="htv"] {
   margin-top: 8px;
 }
 
+.size-estimate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 10px;
+}
+
+.size-estimate-out,
+.season-size {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.season-size:not(:empty)::before {
+  content: "· ";
+}
+
 .series-release {
   font-family: monospace;
   font-size: 0.75rem;
