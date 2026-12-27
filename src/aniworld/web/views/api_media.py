@@ -27,11 +27,16 @@ from ...providers import normalize_url, resolve_provider
 from ...search import (
     GENRE_PAGE_SIZE,
     fetch_all_popular_animes,
+    fetch_all_popular_series,
     fetch_burningseries_series,
     fetch_filmo_movies,
+    fetch_filmo_page,
+    fetch_filmpalast_list,
     fetch_filmpalast_movies,
+    fetch_filmpalast_top_movies,
     fetch_genre_animes,
     fetch_kinox_movies,
+    fetch_kinox_popular_movies,
     fetch_moflix_movies,
     fetch_new_animes,
     fetch_new_series,
@@ -109,6 +114,8 @@ def register(bp):
         )
     bp.add_url_rule("/popular-animes/all", view_func=popular_animes_all)
     bp.add_url_rule("/new-animes/more", view_func=new_animes_more)
+    for path, view in _BROWSE_MORE_VIEWS:
+        bp.add_url_rule(path, view_func=view)
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +137,7 @@ def search():
                     "title": item["title"],
                     "url": item["url"],
                     "poster_url": media.proxy_image(item["poster"]),
+                    "quality": item.get("quality", ""),
                 }
                 for item in sitesearch.search(site, keyword, raise_errors=True)
             ]
@@ -1025,3 +1033,103 @@ def new_animes_more():
             "next": following,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# "Load more" and the popular movie rows of the series and movie sites
+# ---------------------------------------------------------------------------
+# Lists of numbered pages are read a page at a time; this caps how deep a
+# button can walk, a few hundred titles are plenty for a home page row.
+BROWSE_MORE_MAX_PAGE = 20
+
+
+def _browse_more_only(view):
+    """The view answers 404 while the browse-more setting is off."""
+
+    def gated():
+        if not browse_more_enabled():
+            abort(404)
+        return view()
+
+    gated.__name__ = view.__name__
+    return gated
+
+
+def _make_paged_view(key, fetch_page):
+    """One page of a numbered list as {results, next}; ?page= picks it."""
+
+    def view():
+        try:
+            page = max(1, int(request.args.get("page", 1)))
+        except ValueError:
+            return jsonify({"error": "page must be a number"}), 400
+        if page > BROWSE_MORE_MAX_PAGE:
+            return jsonify({"error": "page out of range"}), 400
+        try:
+            data = _cached(f"{key}_{page}", lambda: fetch_page(page), raise_errors=True)
+        except Exception as exc:
+            logger.warning(
+                "Browse page %s/%s failed (%s)", key, page, type(exc).__name__
+            )
+            return jsonify({"error": f"Failed to fetch {key.replace('_', ' ')}"}), 500
+        following = (
+            {"page": page + 1}
+            if data["has_more"] and page < BROWSE_MORE_MAX_PAGE
+            else None
+        )
+        return jsonify(
+            {
+                "results": [
+                    {
+                        **item,
+                        "poster_url": media.proxy_image(item.get("poster_url", "")),
+                    }
+                    for item in data["results"]
+                ],
+                "next": following,
+            }
+        )
+
+    view.__name__ = f"browse_{key}"
+    return view
+
+
+def _kinox_popular_row():
+    # The row shows the top of the list "Load more" serves whole, one read for both
+    results = _cached("kinox_popular_all", fetch_kinox_popular_movies)
+    return None if results is None else results[:30]
+
+
+_BROWSE_MORE_VIEWS = tuple(
+    (path, _browse_more_only(view))
+    for path, view in (
+        (
+            "/popular-series/all",
+            _make_browse_view("popular_series_all", fetch_all_popular_series),
+        ),
+        (
+            "/filmpalast-movies/more",
+            _make_paged_view(
+                "filmpalast_movies_more",
+                lambda page: fetch_filmpalast_list("new", page),
+            ),
+        ),
+        (
+            "/filmpalast-top",
+            _make_browse_view("filmpalast_top", fetch_filmpalast_top_movies),
+        ),
+        (
+            "/filmpalast-top/more",
+            _make_paged_view(
+                "filmpalast_top_more",
+                lambda page: fetch_filmpalast_list("top", page),
+            ),
+        ),
+        ("/filmo-movies/more", _make_paged_view("filmo_movies_more", fetch_filmo_page)),
+        ("/kinox-popular", _make_browse_view("kinox_popular", _kinox_popular_row)),
+        (
+            "/kinox-popular/all",
+            _make_browse_view("kinox_popular_all", fetch_kinox_popular_movies),
+        ),
+    )
+)

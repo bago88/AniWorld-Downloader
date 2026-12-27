@@ -92,7 +92,10 @@ def _poster(item):
 
 
 def _normalise(site, raw, fallback=""):
-    """Turn one site's raw hits into [{title, url, poster}], dropping the rest."""
+    """Turn one site's raw hits into [{title, url, poster}], dropping the rest.
+
+    A release quality is kept when the site names one.
+    """
     if isinstance(raw, dict):
         raw = [raw]
 
@@ -103,13 +106,14 @@ def _normalise(site, raw, fallback=""):
         url = _resolve_url(site, item)
         if not url:
             continue
-        results.append(
-            {
-                "title": _clean_title(item.get("title") or item.get("name"), fallback),
-                "url": url,
-                "poster": _poster(item),
-            }
-        )
+        result = {
+            "title": _clean_title(item.get("title") or item.get("name"), fallback),
+            "url": url,
+            "poster": _poster(item),
+        }
+        if item.get("quality"):
+            result["quality"] = item["quality"]
+        results.append(result)
     return results
 
 

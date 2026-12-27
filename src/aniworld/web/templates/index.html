@@ -99,6 +99,11 @@
     <section class="browse-section" data-row="popular_series" data-sites="sto">
       <h2 class="browse-heading" data-i18n="browse.popular_series">Popular Series</h2>
       <div class="browse-grid"></div>
+      {% if browse_more_enabled %}
+      <div class="genre-more" data-more="popular_series_all" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
+      {% endif %}
     </section>
     {% endif %}
     {% if sites.megakino %}
@@ -113,16 +118,44 @@
       <div class="browse-grid"></div>
     </section>
     {% endif %}
+    {% if sites.kinox and browse_more_enabled %}
+    <section class="browse-section" data-row="kinox_popular" data-sites="kinox">
+      <h2 class="browse-heading" data-i18n="browse.popular_movies">Popular Movies</h2>
+      <div class="browse-grid"></div>
+      <div class="genre-more" data-more="kinox_popular_all" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
+    </section>
+    {% endif %}
     {% if sites.filmpalast %}
     <section class="browse-section" data-row="filmpalast_movies" data-sites="filmpalast">
       <h2 class="browse-heading" data-i18n="browse.new_movies">New Movies</h2>
       <div class="browse-grid"></div>
+      {% if browse_more_enabled %}
+      <div class="genre-more" data-more="filmpalast_movies_more" data-paged="1" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+    {% if sites.filmpalast and browse_more_enabled %}
+    <section class="browse-section" data-row="filmpalast_top" data-sites="filmpalast">
+      <h2 class="browse-heading" data-i18n="browse.popular_movies">Popular Movies</h2>
+      <div class="browse-grid"></div>
+      <div class="genre-more" data-more="filmpalast_top_more" data-paged="1" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
     </section>
     {% endif %}
     {% if sites.filmo %}
     <section class="browse-section" data-row="filmo_movies" data-sites="filmo">
       <h2 class="browse-heading" data-i18n="browse.new_movies">New Movies</h2>
       <div class="browse-grid"></div>
+      {% if browse_more_enabled %}
+      <div class="genre-more" data-more="filmo_movies_more" data-paged="1" hidden>
+        <button type="button" class="btn btn-secondary" data-i18n="browse.load_more">Load more</button>
+      </div>
+      {% endif %}
     </section>
     {% endif %}
     {% if sites.burningseries %}
