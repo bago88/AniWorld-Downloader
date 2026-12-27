@@ -240,6 +240,9 @@
       "settings.queue_move_ends": "Einträge in der Warteschlange ganz nach oben oder unten schieben",
       "settings.queue_move_ends_hint":
         "Wartende Einträge bekommen neben den Pfeilen zwei weitere Knöpfe, die sie an die erste oder letzte Stelle setzen.",
+      "settings.browse_more": "Mehr neue und beliebte Animes laden",
+      "settings.browse_more_hint":
+        "Unter den neuen und beliebten Animes auf der Startseite erscheint ein Knopf „Mehr laden“. Neue Animes gehen mit den Jahreslisten von AniWorld weiter (nächstes, dieses und letztes Jahr, innerhalb eines Jahres alphabetisch), beliebte mit dem Rest der Beliebt-Liste, je 30 auf einmal.",
       "settings.download_controls": "Pause-Knopf und maximale Download-Rate",
       "settings.max_download_rate": "Maximale Download-Rate (MB/s)",
       "settings.max_download_rate_unlimited": "Unbegrenzt",

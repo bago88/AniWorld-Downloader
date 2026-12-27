@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from curl_cffi.requests.exceptions import HTTPError as CurlHTTPError
 from curl_cffi.requests.exceptions import RequestException as CurlRequestException
-from flask import Response, jsonify, request
+from flask import Response, abort, jsonify, request
 from niquests.exceptions import HTTPError, RequestException
 from niquests.packages.urllib3 import PoolManager, ResolverDescription
 from niquests.packages.urllib3.backend import HttpVersion
@@ -26,6 +26,7 @@ from ...models.moflix_stream.http import MoflixError
 from ...providers import normalize_url, resolve_provider
 from ...search import (
     GENRE_PAGE_SIZE,
+    fetch_all_popular_animes,
     fetch_burningseries_series,
     fetch_filmo_movies,
     fetch_filmpalast_movies,
@@ -37,10 +38,11 @@ from ...search import (
     fetch_popular_animes,
     fetch_popular_movies,
     fetch_popular_series,
+    fetch_year_animes,
     random_anime,
 )
 from .. import media, sitesearch
-from ..settings_store import english_sub_disabled
+from ..settings_store import browse_more_enabled, english_sub_disabled
 
 logger = get_logger(__name__)
 
@@ -105,6 +107,8 @@ def register(bp):
             endpoint=f"browse_{key}",
             view_func=_make_browse_view(key, fetch),
         )
+    bp.add_url_rule("/popular-animes/all", view_func=popular_animes_all)
+    bp.add_url_rule("/new-animes/more", view_func=new_animes_more)
 
 
 # ---------------------------------------------------------------------------
@@ -959,3 +963,65 @@ def _make_browse_view(key, fetch):
 
     view.__name__ = f"browse_{key}"
     return view
+
+
+_popular_all_view = _make_browse_view("popular_animes_all", fetch_all_popular_animes)
+
+
+def popular_animes_all():
+    """The whole popular list behind the home page's "Load more" button."""
+    if not browse_more_enabled():
+        abort(404)
+    return _popular_all_view()
+
+
+# "Load more" under the new animes walks AniWorld's year pages, newest year
+# first: next year holds the coming season, which is what the shelf shows.
+NEW_ANIMES_YEARS_BACK = 2
+
+
+def _new_animes_years():
+    from datetime import date
+
+    this_year = date.today().year
+    return list(range(this_year + 1, this_year - NEW_ANIMES_YEARS_BACK, -1))
+
+
+def new_animes_more():
+    """One year page; ?year=&page= continue where the last answer pointed."""
+    if not browse_more_enabled():
+        abort(404)
+    years = _new_animes_years()
+    try:
+        year = int(request.args.get("year", years[0]))
+        page = max(1, int(request.args.get("page", 1)))
+    except ValueError:
+        return jsonify({"error": "year and page must be numbers"}), 400
+    if year not in years:
+        return jsonify({"error": "year out of range"}), 400
+
+    try:
+        data = _cached(
+            f"new_animes_year_{year}_{page}",
+            lambda: fetch_year_animes(year, page),
+            raise_errors=True,
+        )
+    except Exception as exc:
+        logger.warning("Year page %s/%s failed (%s)", year, page, type(exc).__name__)
+        return jsonify({"error": "Failed to fetch more new animes"}), 500
+
+    if data["has_more"]:
+        following = {"year": year, "page": page + 1}
+    elif year != years[-1]:
+        following = {"year": year - 1, "page": 1}
+    else:
+        following = None
+    return jsonify(
+        {
+            "results": [
+                {**item, "poster_url": media.proxy_image(item.get("poster_url", ""))}
+                for item in data["results"]
+            ],
+            "next": following,
+        }
+    )
