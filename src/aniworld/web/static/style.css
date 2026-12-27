@@ -3527,3 +3527,18 @@ body[data-modal="open"] .download-widget {
     height: 120px;
   }
 }
+
+.rec-group-title {
+  margin: 18px 0 10px;
+  font-size: 0.95rem;
+  color: var(--text-muted);
+}
+
+.rec-card-movie .rec-poster img {
+  width: 80px;
+  height: 120px;
+}
+
+#recWatchlist [data-watch-check] {
+  margin: 4px 0 8px;
+}

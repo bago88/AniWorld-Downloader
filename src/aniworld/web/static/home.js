@@ -633,6 +633,22 @@
 
   languageSelect.addEventListener("change", updateProviderSelect);
 
+  const watchSeriesBtn = el("watchSeriesBtn");
+  watchSeriesBtn.addEventListener("click", async () => {
+    watchSeriesBtn.disabled = true;
+    try {
+      await apiSend("/api/watchlist", "POST", {
+        url: seriesUrl,
+        language: languageSelect.value || window.DEFAULT_LANGUAGE,
+        title: seriesTitle
+      });
+      showToast(t("rec.watched_toast", "On the watchlist"));
+    } catch (error) {
+      showToast(error.message);
+      watchSeriesBtn.disabled = false;
+    }
+  });
+
   async function openSeries(url) {
     const token = ++openToken;
     seriesUrl = url;
@@ -647,6 +663,8 @@
     mangaFireRow.hidden = !manga;
     // Only these sites report which episodes are already on disk
     downloadMissingBtn.hidden = !["aniworld", "sto"].includes(currentSite);
+    watchSeriesBtn.hidden = !(window.WATCHLIST_ENABLED && ["aniworld", "sto"].includes(currentSite));
+    watchSeriesBtn.disabled = false;
     if (!fixed && !manga) {
       rebuildLanguageOptions();
       fillProviderSelect(["megakino", "moflix"].includes(currentSite) ? [] : window.STATIC_PROVIDERS);

@@ -1,29 +1,45 @@
-"""AniWorld anime that are not in the library yet, ranked by its genres.
+"""Anime, series and movies that are not in the library yet.
 
-The taste comes from the library: every anime folder that is linked to its
-AniWorld series (see missing.linked_series) contributes the genres of its
-series page. A genre held by many library series weighs more.
+Anime come from AniWorld, series from S.to, each ranked by the genres of the
+library: every library folder linked to its series on that site (see
+missing.linked_series) contributes the genres of its series page, and a genre
+held by many library series weighs more. Each site has its own taste, since
+their genre names differ.
 
-Candidates come from AniWorld's "new anime" shelf, its popular ranking, the
-new-episodes page and the first page of the genres the library holds most.
-Each candidate's series page is read once and kept: it gives the genres, the
-year, the poster and the episodes of its first season. Only series with at
-least one released episode are shown, and none that sit in the library or
-were dismissed.
+Candidates come from the site's shelves, its new-episodes page and the first
+page of the genres the library holds most. Each candidate's series page is
+read once and kept: it gives the genres, the year, the poster and the
+episodes of its first season. Series with an episode out are recommended;
+new ones with nothing out yet are listed as "coming soon", to be put on the
+watchlist.
+
+Movies come from the shelves of the movie sites that are switched on. Their
+library folders are not linked to any page, so there is no taste to rank
+them by: the section lists new movies that are not on disk.
 
 Series pages are read one after another through the pacer the missing scan
-uses for AniWorld, so both never hit the site at the same time.
+uses for that site, so both never hit a site at the same time.
 """
 
+import os
+import re
 import threading
 import time
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import urljoin
 
+from ..config import VIDEO_EXTENSIONS
 from ..logger import get_logger
 from ..providers import resolve_provider
-from . import db, media, missing
-from .settings_store import default_language, english_sub_disabled
+from . import db, media, missing, paths
+from .settings_store import (
+    default_language,
+    english_sub_disabled,
+    site_enabled,
+    watchlist_enabled,
+)
 
 logger = get_logger(__name__)
 
@@ -46,10 +62,13 @@ MAX_FOR_YOU = 60
 # Years counted as new, counting back from this year
 NEW_YEARS = 1
 
-# AniWorld lists its audio and subtitle languages among the genres
+# The sites list their audio and subtitle languages among the genres
 NOT_GENRES = {"ger", "gersub", "engsub", "ger-sub", "eng-sub", "german", "deutsch"}
 
+YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)\s*$")
+
 STATE_CANDIDATES = "candidates"
+STATE_MOVIES = "movies"
 STATE_FINISHED_AT = "finished_at"
 
 
@@ -57,6 +76,63 @@ class RecommendationError(ValueError):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+@dataclass(frozen=True)
+class Site:
+    """A site whose series are recommended. Fetchers are names in search.py."""
+
+    key: str
+    site_key: str
+    provider: str
+    home: str
+    shelves: tuple
+    feed: str
+    genres: str
+    genre_page: str
+
+
+SITES = (
+    Site(
+        key="anime",
+        site_key="aniworld",
+        provider="AniWorld",
+        home="https://aniworld.to",
+        shelves=(("new", "fetch_new_animes"), ("popular", "fetch_popular_animes")),
+        feed="fetch_new_episodes",
+        genres="fetch_genres",
+        genre_page="fetch_genre_animes",
+    ),
+    Site(
+        key="series",
+        site_key="sto",
+        provider="SerienStream",
+        home="https://serienstream.to",
+        shelves=(("new", "fetch_new_series"), ("popular", "fetch_popular_series")),
+        feed="fetch_new_sto_episodes",
+        genres="fetch_s_to_genres",
+        genre_page="query_s_to",
+    ),
+)
+
+# (site key, fetcher in search.py) of the movie shelves
+MOVIE_SHELVES = (
+    ("megakino", "fetch_popular_movies"),
+    ("filmpalast", "fetch_filmpalast_movies"),
+    ("filmo", "fetch_filmo_movies"),
+    ("kinox", "fetch_kinox_movies"),
+    ("moflix", "fetch_moflix_movies"),
+)
+
+
+def active_sites():
+    return [site for site in SITES if site_enabled(site.site_key)]
+
+
+def site_for(url):
+    """The Site a series URL belongs to, or None."""
+    provider = missing._site_of(url)
+    return next((site for site in SITES if site.provider == provider), None)
 
 
 # ---------------------------------------------------------------------------
@@ -77,10 +153,14 @@ def _start_year(release_year):
         return None
 
 
+def _is_movie_season(season):
+    return bool(getattr(season, "are_movies", False))
+
+
 def _first_season(series, pace):
     """The first regular season, read from the series page when it shows it."""
     seasons = series.seasons
-    regular = [s for s in seasons if not getattr(s, "are_movies", False)] or seasons
+    regular = [s for s in seasons if not _is_movie_season(s)] or seasons
     if not regular:
         return None
     shown = getattr(series, "_shown_season_url", None)
@@ -90,7 +170,7 @@ def _first_season(series, pace):
 
 
 def fetch_meta(url, pace=missing._no_pause):
-    """What the recommendations need from one AniWorld series page."""
+    """What the recommendations need from one series page."""
     series = resolve_provider(url).series_cls(url=url)
     pace()
     title = series.title
@@ -109,9 +189,9 @@ def fetch_meta(url, pace=missing._no_pause):
         "genres": _clean_genres(series.genres),
         "year": series.release_year,
         "poster": series.poster_url,
-        "rating": series.rating,
+        "rating": getattr(series, "rating", None),
         "description": (series.description or "")[:400],
-        "seasons": len([s for s in series.seasons if not s.are_movies]),
+        "seasons": len([s for s in series.seasons if not _is_movie_season(s)]),
         "released": released,
         "languages": sorted(languages),
     }
@@ -134,27 +214,42 @@ def _meta_is_current(meta, is_candidate, now):
 # ---------------------------------------------------------------------------
 # The library
 # ---------------------------------------------------------------------------
-def _is_aniworld(url):
-    return missing._site_of(url) == "AniWorld"
-
-
 def library_series():
-    """(copies, {AniWorld series URL: copy}) of the anime in the library."""
+    """(copies, {site key: {series URL: copy}}) of the linked library series."""
     copies = missing.library_copies()
     links = missing.linked_series(copies)
-    linked = {}
+    linked = {site.key: {} for site in SITES}
     for copy in copies:
         url = links.get(copy.key, (None,))[0]
-        if url and _is_aniworld(url):
-            linked.setdefault(url, copy)
+        site = site_for(url) if url else None
+        if site:
+            linked[site.key].setdefault(url, copy)
     return copies, linked
 
 
-class _Owned:
-    """Tells whether a title already sits in the library, by folder name."""
+def _library_names():
+    """Every title folder and loose video file name in the library roots."""
+    names = []
+    for base in paths.scan_bases():
+        try:
+            with os.scandir(base) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_dir():
+                        names.append(entry.name)
+                    elif os.path.splitext(entry.name)[1].lower() in VIDEO_EXTENSIONS:
+                        names.append(os.path.splitext(entry.name)[0])
+        except OSError:
+            continue
+    return names
 
-    def __init__(self, copies):
-        self.names = [media._normalise_title(copy.name) for copy in copies]
+
+class _Owned:
+    """Tells whether a title already sits in the library, by its name on disk."""
+
+    def __init__(self, names):
+        self.names = [media._normalise_title(name) for name in names]
 
     def __contains__(self, title):
         title = media._normalise_title(title or "")
@@ -175,22 +270,33 @@ def taste(library_metas):
     return {genre: count / len(usable) for genre, count in counts.items()}
 
 
-def preferred_language():
-    """The language most AniWorld downloads went out in."""
+def preferred_language(site):
+    """The language most downloads from this site went out in."""
     counts = Counter(
         row["language"]
         for row in db.series_download_history()
-        if row["language"] and _is_aniworld(row["series_url"])
+        if row["language"] and missing._site_of(row["series_url"]) == site.provider
     )
     if english_sub_disabled():
         counts.pop("English Sub", None)
     return counts.most_common(1)[0][0] if counts else default_language()
 
 
-def preferred_path_id(linked):
-    """The library location that holds most linked anime, None for the default."""
-    counts = Counter(copy.custom_path_id for copy in linked.values())
+def preferred_path_id(linked_copies):
+    """The library location that holds most of these series, None for the default."""
+    counts = Counter(copy.custom_path_id for copy in linked_copies.values())
     return counts.most_common(1)[0][0] if counts else None
+
+
+def target_for(url):
+    """(site, custom path id) a new series from this URL is downloaded to."""
+    site = site_for(url)
+    if site is None:
+        raise RecommendationError("Only AniWorld and S.to series can be used.")
+    _copies, linked = library_series()
+    if url in linked[site.key]:
+        raise RecommendationError("This series is already in the library.", 409)
+    return site, preferred_path_id(linked[site.key])
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +339,13 @@ def is_new(meta, sources, this_year=None):
     return "new" in sources
 
 
+def _coming(meta, this_year=None):
+    """Nothing out yet, and new enough to be on its way rather than stalled."""
+    this_year = this_year or datetime.now().year
+    year = _start_year(meta.get("year"))
+    return year is None or year >= this_year
+
+
 # ---------------------------------------------------------------------------
 # What the page shows
 # ---------------------------------------------------------------------------
@@ -246,61 +359,63 @@ def _languages_for(meta, language):
     return available, chosen
 
 
-def overview():
-    copies, linked = library_series()
-    owned = _Owned(copies)
-    metas = db.recommendation_metas()
+def _entry(url, data, sources, weights, library_metas, language, queued):
+    available, chosen = _languages_for(data, language)
+    return {
+        "series_url": url,
+        "title": data["title"],
+        "poster": data["poster"],
+        "year": data["year"],
+        "rating": data["rating"],
+        "description": data["description"],
+        "genres": data["genres"],
+        "seasons": data["seasons"],
+        "released": data["released"],
+        "languages": available,
+        "language": chosen,
+        "preferred_language": language,
+        "score": score(data["genres"], weights),
+        "why": reasons(data["genres"], weights, library_metas),
+        "sources": sources,
+        "queued": url in queued,
+    }
+
+
+def _site_section(site, linked, metas, candidates, hidden, owned, queued):
     library_metas = [
         metas[url]["data"]
         for url in linked
         if url in metas and metas[url]["data"] is not None
     ]
     weights = taste(library_metas)
-    candidates = db.get_recommendation_state(STATE_CANDIDATES) or {}
-    dismissed = {row["series_url"] for row in db.recommendation_dismissals()}
-    queued = db.active_series_urls()
-    language = preferred_language()
-
-    new, for_you, unchecked = [], [], 0
+    language = preferred_language(site)
+    new, for_you, soon, unchecked = [], [], [], 0
     for url, sources in candidates.items():
-        if url in linked or url in dismissed:
+        if url in linked or url in hidden:
             continue
         meta = metas.get(url)
         if meta is None:
             unchecked += 1
             continue
         data = meta["data"]
-        if data is None or not data["released"] or data["title"] in owned:
+        if data is None or data["title"] in owned:
             continue
-        available, chosen = _languages_for(data, language)
-        entry = {
-            "series_url": url,
-            "title": data["title"],
-            "poster": data["poster"],
-            "year": data["year"],
-            "rating": data["rating"],
-            "description": data["description"],
-            "genres": data["genres"],
-            "seasons": data["seasons"],
-            "released": data["released"],
-            "languages": available,
-            "language": chosen,
-            "score": score(data["genres"], weights),
-            "why": reasons(data["genres"], weights, library_metas),
-            "sources": sources,
-            "queued": url in queued,
-        }
-        if is_new(data, sources):
+        entry = _entry(url, data, sources, weights, library_metas, language, queued)
+        if not data["released"]:
+            if _coming(data):
+                soon.append(entry)
+        elif is_new(data, sources):
             new.append(entry)
         elif entry["score"] >= MIN_SCORE:
             for_you.append(entry)
 
-    new.sort(key=lambda entry: -entry["score"])
-    for_you.sort(key=lambda entry: -entry["score"])
+    for entries in (new, for_you, soon):
+        entries.sort(key=lambda entry: -entry["score"])
     return {
+        "key": site.key,
         "new": new,
         "for_you": for_you[:MAX_FOR_YOU],
-        "dismissed": db.recommendation_dismissals(),
+        "soon": soon,
         "taste": [
             {"genre": genre, "share": round(share * 100)}
             for genre, share in sorted(weights.items(), key=lambda item: -item[1])[:8]
@@ -311,6 +426,50 @@ def overview():
             "candidates": len(candidates),
             "unchecked": unchecked,
         },
+    }
+
+
+def _movie_section(owned, dismissed):
+    movies = []
+    for movie in db.get_recommendation_state(STATE_MOVIES) or ():
+        if not site_enabled(movie["site"]) or movie["url"] in dismissed:
+            continue
+        title = movie["title"]
+        if title in owned or YEAR_SUFFIX.sub("", title) in owned:
+            continue
+        movies.append(movie)
+    return movies
+
+
+def overview():
+    from . import watchlist
+
+    _copies, linked = library_series()
+    owned = _Owned(_library_names())
+    metas = db.recommendation_metas()
+    candidates = db.get_recommendation_state(STATE_CANDIDATES) or {}
+    dismissed = {row["series_url"] for row in db.recommendation_dismissals()}
+    watched = watchlist.watched_urls() if watchlist_enabled() else set()
+    queued = db.active_series_urls()
+
+    sections = [
+        _site_section(
+            site,
+            linked[site.key],
+            metas,
+            candidates.get(site.key, {}),
+            dismissed | watched,
+            owned,
+            queued,
+        )
+        for site in active_sites()
+    ]
+    return {
+        "sections": sections,
+        "movies": _movie_section(owned, dismissed),
+        "dismissed": db.recommendation_dismissals(),
+        "watchlist_enabled": watchlist_enabled(),
+        "watchlist": watchlist.entries() if watchlist_enabled() else [],
         "scan": scan_status(),
     }
 
@@ -318,74 +477,91 @@ def overview():
 # ---------------------------------------------------------------------------
 # Dismissing and queueing
 # ---------------------------------------------------------------------------
-def _series_url(url):
+def series_url_of(url):
+    """The AniWorld or S.to series page of a URL, or an error."""
     series_url = missing.site_series_url(url)
-    if not series_url or not _is_aniworld(series_url):
-        raise RecommendationError("Only AniWorld series can be used.")
+    if not series_url or site_for(series_url) is None:
+        raise RecommendationError("Only AniWorld and S.to series can be used.")
     return series_url
 
 
+def _any_url(url):
+    """A series URL of a recommended site, or any movie page of a movie shelf."""
+    try:
+        return series_url_of(url)
+    except RecommendationError:
+        movies = db.get_recommendation_state(STATE_MOVIES) or ()
+        if any(movie["url"] == url for movie in movies):
+            return url
+        raise
+
+
 def dismiss(url):
-    series_url = _series_url(url)
-    meta = db.recommendation_metas().get(series_url)
+    url = _any_url(url)
+    meta = db.recommendation_metas().get(url)
     title = (meta and meta["data"] and meta["data"]["title"]) or ""
-    db.dismiss_recommendation(series_url, title)
+    if not title:
+        movies = db.get_recommendation_state(STATE_MOVIES) or ()
+        title = next((m["title"] for m in movies if m["url"] == url), "")
+    db.dismiss_recommendation(url, title)
 
 
 def undismiss(url):
-    db.undismiss_recommendation(_series_url(url))
+    db.undismiss_recommendation(str(url or "").strip())
 
 
-def queue_series(url, language, username=None):
-    """Queue every released episode of a series that is out in `language`.
-
-    Movies are left out: they are queued from the series page like any other.
-    """
-    series_url = _series_url(url)
-    if language == "English Sub" and english_sub_disabled():
-        raise RecommendationError("English Sub downloads are disabled", 403)
-
-    _copies, linked = library_series()
-    if series_url in linked:
-        raise RecommendationError("This series is already in the library.", 409)
-    path_id = preferred_path_id(linked)
-    if db.is_copy_queued_or_running(series_url, language, path_id):
-        raise RecommendationError("This series is already in the queue.", 409)
-
-    try:
-        result = missing.fetch_series(series_url, _pacer().wait)
-    except Exception as exc:
-        logger.warning("Recommendations: %s could not be read: %s", series_url, exc)
-        raise RecommendationError(f"The series page could not be read: {exc}", 502)
-
-    episodes = [
+def released_episodes(result, language):
+    """Episode URLs of a fetched series that are out in `language`, movies left out."""
+    return [
         episode["url"]
         for season in result["seasons"]
         if not season["are_movies"]
         for episode in season["episodes"]
         if episode["released"] and missing._out_in(episode, language)
     ]
+
+
+def queue_series(url, language, username=None, source="recommendation"):
+    """Queue every released episode of a series that is out in `language`.
+
+    Movies are left out: they are queued from the series page like any other.
+    """
+    series_url = series_url_of(url)
+    if language == "English Sub" and english_sub_disabled():
+        raise RecommendationError("English Sub downloads are disabled", 403)
+    site, path_id = target_for(series_url)
+    if db.is_copy_queued_or_running(series_url, language, path_id):
+        raise RecommendationError("This series is already in the queue.", 409)
+
+    try:
+        result = missing.fetch_series(series_url, missing._pacers[site.provider].wait)
+    except Exception as exc:
+        logger.warning("Recommendations: %s could not be read: %s", series_url, exc)
+        raise RecommendationError(f"The series page could not be read: {exc}", 502)
+
+    episodes = released_episodes(result, language)
     if not episodes:
         raise RecommendationError(f"No episode is out in {language}.")
+    return add_series_to_queue(
+        result["title"], series_url, episodes, language, path_id, username, source
+    )
 
+
+def add_series_to_queue(title, url, episodes, language, path_id, username, source):
     queue_id = db.add_to_queue(
-        title=result["title"],
-        series_url=series_url,
+        title=title,
+        series_url=url,
         episodes=episodes,
         language=language,
         provider=missing._default_provider(),
         username=username,
         custom_path_id=path_id,
-        source="recommendation",
+        source=source,
         reject_duplicate=True,
     )
     if queue_id is None:
         raise RecommendationError("This series is already in the queue.", 409)
-    logger.info(
-        "Queued %d episodes of %s from the recommendations page",
-        len(episodes),
-        result["title"],
-    )
+    logger.info("Queued %d episodes of %s (%s)", len(episodes), title, source)
 
     from . import worker
 
@@ -403,69 +579,103 @@ def _catalogue():
     return search
 
 
-def _pacer():
-    return missing._pacers["AniWorld"]
+def _card_url(site, card):
+    raw = card.get("url") or card.get("link")
+    return urljoin(site.home + "/", raw) if raw else None
 
 
-def _add(found, url, source):
-    series_url = missing.site_series_url(url)
-    if not series_url or not _is_aniworld(series_url):
+def _add(found, site, url, source):
+    series_url = missing.site_series_url(url) if url else None
+    if not series_url or site_for(series_url) is not site:
         return
     sources = found.setdefault(series_url, [])
     if source not in sources:
         sources.append(source)
 
 
-def find_candidates(weights):
-    """{series URL: [sources]} from the shelves, the feed and the top genres."""
+def _genre_cards(site, catalogue, slug):
+    fetch = getattr(catalogue, site.genre_page)
+    if site.genre_page == "query_s_to":
+        return fetch(genre=slug, sort="latest", limit=30) or []
+    return (fetch(slug) or {}).get("results") or []
+
+
+def find_candidates(site, weights):
+    """{series URL: [sources]} from the site's shelves, feed and top genres."""
     catalogue = _catalogue()
-    pace = _pacer().wait
+    pace = missing._pacers[site.provider].wait
     found = {}
 
-    for source, fetch in (
-        ("new", catalogue.fetch_new_animes),
-        ("popular", catalogue.fetch_popular_animes),
-    ):
+    for source, name in site.shelves:
         pace()
         try:
-            for card in fetch() or ():
-                _add(found, card.get("url"), source)
+            for card in getattr(catalogue, name)() or ():
+                _add(found, site, _card_url(site, card), source)
         except Exception as exc:
-            logger.warning("Recommendations: %s shelf not read: %s", source, exc)
+            logger.warning("Recommendations: %s %s not read: %s", site.key, source, exc)
 
     pace()
     try:
-        for entry in catalogue.fetch_new_episodes() or ():
-            _add(found, entry.get("url"), "airing")
+        for entry in getattr(catalogue, site.feed)() or ():
+            _add(found, site, entry.get("url"), "airing")
     except Exception as exc:
-        logger.warning("Recommendations: new episodes not read: %s", exc)
+        logger.warning("Recommendations: %s new episodes not read: %s", site.key, exc)
 
     top = [genre for genre, _ in sorted(weights.items(), key=lambda item: -item[1])]
-    top = top[:TOP_GENRES]
     if top:
         pace()
         try:
             slugs = {
                 genre["name"].lower(): genre["slug"]
-                for genre in catalogue.fetch_genres()
+                for genre in getattr(catalogue, site.genres)()
             }
         except Exception as exc:
-            logger.warning("Recommendations: genre list not read: %s", exc)
+            logger.warning("Recommendations: %s genres not read: %s", site.key, exc)
             slugs = {}
-        for genre in top:
+        for genre in top[:TOP_GENRES]:
             slug = slugs.get(genre.lower())
             if not slug:
                 continue
             pace()
             try:
-                page = catalogue.fetch_genre_animes(slug)
+                cards = _genre_cards(site, catalogue, slug)
             except Exception as exc:
                 logger.warning("Recommendations: genre %s not read: %s", genre, exc)
                 continue
-            for card in page.get("results") or ():
-                _add(found, card.get("url"), "genre")
+            for card in cards:
+                _add(found, site, _card_url(site, card), "genre")
 
     return dict(list(found.items())[:MAX_CANDIDATES])
+
+
+def find_movies():
+    """New movies from the shelves of the movie sites that are switched on."""
+    catalogue = _catalogue()
+    movies, seen = [], set()
+    for site_key, name in MOVIE_SHELVES:
+        if not site_enabled(site_key):
+            continue
+        try:
+            cards = getattr(catalogue, name)() or ()
+        except Exception as exc:
+            logger.warning("Recommendations: %s movies not read: %s", site_key, exc)
+            continue
+        for card in cards:
+            url, title = card.get("url"), (card.get("title") or "").strip()
+            # MegaKino's showcase mixes in series seasons
+            if not url or not title or url in seen or "/serials/" in url:
+                continue
+            seen.add(url)
+            movies.append(
+                {
+                    "url": url,
+                    "title": title,
+                    "poster": card.get("poster_url") or "",
+                    "site": site_key,
+                    "site_label": media.SITE_LABELS.get(site_key, site_key),
+                }
+            )
+    return movies
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +686,7 @@ class _Scan:
         self.lock = threading.Lock()
         self.running = False
         self.phase = None
+        self.site = None
         self.done = 0
         self.total = 0
         self.current = None
@@ -489,6 +700,7 @@ def scan_status():
         return {
             "running": _scan.running,
             "phase": _scan.phase,
+            "site": _scan.site,
             "done": _scan.done,
             "total": _scan.total,
             "current": _scan.current,
@@ -519,21 +731,27 @@ def start_scan_thread():
     ).start()
 
 
-def _read_pages(urls, is_candidate, phase):
+def _set_phase(phase, site=None, total=0):
+    with _scan.lock:
+        _scan.phase = phase
+        _scan.site = site
+        _scan.done = 0
+        _scan.total = total
+        _scan.current = None
+
+
+def _read_pages(site, urls, is_candidate, phase):
     """Read the series pages among urls that are not current. Returns how many."""
     now = time.time()
     metas = db.recommendation_metas()
     due = [
         url for url in urls if not _meta_is_current(metas.get(url), is_candidate, now)
     ]
-    with _scan.lock:
-        _scan.phase = phase
-        _scan.done = 0
-        _scan.total = len(due)
-    pace = _pacer().wait
+    _set_phase(phase, site.key, len(due))
+    pace = missing._pacers[site.provider].wait
     for url in due:
         with _scan.lock:
-            _scan.current = url.rsplit("/", 1)[-1]
+            _scan.current = url.rstrip("/").rsplit("/", 1)[-1]
         try:
             db.save_recommendation_meta(url, time.time(), data=fetch_meta(url, pace))
         except Exception as exc:
@@ -544,35 +762,37 @@ def _read_pages(urls, is_candidate, phase):
     return len(due)
 
 
+def _scan_site(site, linked, candidates):
+    read = _read_pages(site, list(linked), False, "library")
+    metas = db.recommendation_metas()
+    weights = taste(
+        [metas[url]["data"] for url in linked if url in metas and metas[url]["data"]]
+    )
+    _set_phase("catalogue", site.key)
+    candidates[site.key] = {
+        url: sources
+        for url, sources in find_candidates(site, weights).items()
+        if url not in linked
+    }
+    db.set_recommendation_state(STATE_CANDIDATES, candidates)
+    read += _read_pages(site, list(candidates[site.key]), True, "candidates")
+    return read
+
+
 def run_scan():
     started = time.monotonic()
     try:
         _copies, linked = library_series()
-        read_library = _read_pages(list(linked), False, "library")
-        metas = db.recommendation_metas()
-        weights = taste(
-            [
-                metas[url]["data"]
-                for url in linked
-                if url in metas and metas[url]["data"]
-            ]
-        )
-        with _scan.lock:
-            _scan.phase = "catalogue"
-            _scan.current = None
-        candidates = {
-            url: sources
-            for url, sources in find_candidates(weights).items()
-            if url not in linked
-        }
-        db.set_recommendation_state(STATE_CANDIDATES, candidates)
-        read_candidates = _read_pages(list(candidates), True, "candidates")
+        candidates = db.get_recommendation_state(STATE_CANDIDATES) or {}
+        read = 0
+        for site in active_sites():
+            read += _scan_site(site, linked[site.key], candidates)
+        _set_phase("movies")
+        db.set_recommendation_state(STATE_MOVIES, find_movies())
         db.set_recommendation_state(STATE_FINISHED_AT, time.time())
         logger.info(
-            "Recommendations: %d candidates, %d library and %d candidate pages read in %.0f s",
-            len(candidates),
-            read_library,
-            read_candidates,
+            "Recommendations: %d series pages read in %.0f s",
+            read,
             time.monotonic() - started,
         )
     except Exception:
@@ -581,6 +801,7 @@ def run_scan():
         with _scan.lock:
             _scan.running = False
             _scan.phase = None
+            _scan.site = None
             _scan.current = None
 
 

@@ -161,7 +161,10 @@ def missing():
 def recommendations():
     if not settings_store.recommendations_enabled():
         abort(404)
-    return render_template("recommendations.html")
+    return render_template(
+        "recommendations.html",
+        english_sub_disabled=settings_store.english_sub_disabled(),
+    )
 
 
 @bp.route("/autosync")

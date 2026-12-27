@@ -28,6 +28,7 @@ def test_defaults_of_a_fresh_install():
     assert settings["browse_more"] is False
     assert settings["missing_page"] is False
     assert settings["recommendations"] is False
+    assert settings["watchlist"] is False
     assert settings["show_download_size"] is False
     assert settings["queue_eta"] is False
     assert settings["enable_htv"] is False
@@ -75,6 +76,7 @@ def test_read_settings_never_leaks_the_discord_token(monkeypatch):
         ("browse_more", "ANIWORLD_BROWSE_MORE"),
         ("missing_page", "ANIWORLD_MISSING_PAGE"),
         ("recommendations", "ANIWORLD_RECOMMENDATIONS"),
+        ("watchlist", "ANIWORLD_WATCHLIST"),
         ("show_download_size", "ANIWORLD_SHOW_DOWNLOAD_SIZE"),
         ("queue_eta", "ANIWORLD_QUEUE_ETA"),
         ("enable_htv", "ANIWORLD_ENABLE_HTV"),
