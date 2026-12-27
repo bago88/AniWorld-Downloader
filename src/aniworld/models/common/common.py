@@ -1952,12 +1952,30 @@ def _fetch_full_stream(
     return mode or "ffmpeg"
 
 
+def _site_numbered_copy(self):
+    """A file the series folder's numbering file names for this episode."""
+    from .numbering import site_numbered_file
+
+    season = getattr(getattr(self, "season", None), "season_number", None)
+    number = getattr(self, "episode_number", None)
+    if season is None or number is None:
+        return None
+    try:
+        return site_numbered_file(self._episode_path, season, number)
+    except OSError:
+        return None
+
+
 def _skip_covered_episode(self):
     """Whether a double-episode file on disk already holds this episode."""
     from .naming import covering_multi_episode_file
 
     if self._episode_path.exists():
         return False
+    renamed = _site_numbered_copy(self)
+    if renamed is not None:
+        logger.info("Skipped %s: kept as %s", self._episode_path.stem, renamed.name)
+        return True
     covering = covering_multi_episode_file(self._episode_path)
     if covering is None:
         return False

@@ -7,7 +7,12 @@ from urllib.parse import quote, urlparse
 from ..config import LANG_KEY_MAP, LANG_LABELS, SUPPORTED_PROVIDERS
 from ..extractors import provider_functions
 from ..logger import get_logger
-from ..models.common.numbering import EPISODE_FILE_RE, episode_numbers_in_name
+from ..models.common.numbering import (
+    SITE_NUMBERS_FILE,
+    EPISODE_FILE_RE,
+    episode_numbers_in_name,
+    site_numbered_files,
+)
 from . import paths
 
 logger = get_logger(__name__)
@@ -278,8 +283,24 @@ def is_partial_download(path):
 def episode_files_in_folder(folder):
     """Completed video files keyed by their season and episode markers.
 
-    A double episode file is listed under each of its episodes.
+    A double episode file is listed under each of its episodes. A file the
+    folder's numbering file names is listed under the site's number instead.
     """
+    found = _episode_files_by_name(folder)
+    renumbered = site_numbered_files(folder)
+    if not renumbered:
+        return found
+    for key in list(found):
+        found[key] = [file for file in found[key] if file not in renumbered]
+        if not found[key]:
+            del found[key]
+    for file, key in renumbered.items():
+        if file.is_file():
+            found.setdefault(key, []).append(file)
+    return found
+
+
+def _episode_files_by_name(folder):
     from .library import VIDEO_EXTENSIONS
 
     found = {}

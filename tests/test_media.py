@@ -429,3 +429,57 @@ def test_only_episode_videos_are_stat_ed(tmp_path, stat_calls):
     assert list(found) == [(1, 1)]
     files = [name for name in stat_calls if "." in name]
     assert files == ["Naruto S01E01.mkv"]
+
+
+def test_the_numbering_file_puts_a_special_back_under_the_site_number(tmp_path):
+    season = tmp_path / "Season 00"
+    season.mkdir()
+    renamed = season / "One Piece S00E33 - Film Gold.mkv"
+    renamed.write_bytes(b"x")
+    untouched = season / "One Piece S00E002.mkv"
+    untouched.write_bytes(b"x")
+    (tmp_path / media.SITE_NUMBERS_FILE).write_text(
+        '{"0": {"13": "Season 00/One Piece S00E33 - Film Gold.mkv"}}', encoding="utf-8"
+    )
+
+    found = media.episode_files_in_folder(tmp_path)
+
+    assert found[(0, 13)] == [renamed]
+    assert (0, 33) not in found
+    assert found[(0, 2)] == [untouched]
+
+
+def test_a_broken_or_stale_numbering_file_changes_nothing(tmp_path):
+    season = tmp_path / "Season 00"
+    season.mkdir()
+    (season / "Show S00E01.mkv").write_bytes(b"x")
+    numbers = tmp_path / media.SITE_NUMBERS_FILE
+
+    numbers.write_text("{not json", encoding="utf-8")
+    assert list(media.episode_files_in_folder(tmp_path)) == [(0, 1)]
+
+    numbers.write_text('{"0": {"5": "Season 00/gone.mkv", "x": "a"}, "y": 3}', encoding="utf-8")
+    assert list(media.episode_files_in_folder(tmp_path)) == [(0, 1)]
+
+
+def test_a_download_skips_a_special_kept_under_another_number(tmp_path):
+    from types import SimpleNamespace
+
+    from aniworld.models.common.common import _skip_covered_episode
+
+    season = tmp_path / "Season 00"
+    season.mkdir()
+    (season / "One Piece S00E33 - Film Gold.mkv").write_bytes(b"x")
+    (tmp_path / media.SITE_NUMBERS_FILE).write_text(
+        '{"0": {"13": "Season 00/One Piece S00E33 - Film Gold.mkv"}}', encoding="utf-8"
+    )
+
+    def episode(number):
+        return SimpleNamespace(
+            _episode_path=season / f"One Piece S00E{number:03d}.mkv",
+            season=SimpleNamespace(season_number=0),
+            episode_number=number,
+        )
+
+    assert _skip_covered_episode(episode(13)) is True
+    assert _skip_covered_episode(episode(14)) is False

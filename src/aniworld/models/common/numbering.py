@@ -1,5 +1,6 @@
 """English episode markers used by AniWorld and SerienStream."""
 
+import json
 import os
 import re
 import sqlite3
@@ -47,6 +48,43 @@ def episode_numbers_in_name(name):
     if not first < last < first + MAX_EPISODES_PER_FILE:
         last = first
     return season, range(first, last + 1)
+
+
+# Written into a series folder when files are numbered for the media server:
+# {"0": {"13": "Season 00/One Piece S00E33 - Film Gold.mkv"}} says the file
+# holds AniWorld's season 0 episode 13 whatever number its name carries.
+SITE_NUMBERS_FILE = ".aniworld-specials.json"
+
+
+def site_numbered_files(folder):
+    """{file path: (season, episode)} from the folder's numbering file."""
+    try:
+        raw = json.loads((folder / SITE_NUMBERS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    numbers = {}
+    if not isinstance(raw, dict):
+        return numbers
+    for season, episodes in raw.items():
+        if not isinstance(episodes, dict):
+            continue
+        for episode, relative in episodes.items():
+            try:
+                key = (int(season), int(episode))
+            except (TypeError, ValueError):
+                continue
+            if isinstance(relative, str):
+                numbers[folder / relative] = key
+    return numbers
+
+
+def site_numbered_file(episode_path, season, episode):
+    """The file a numbering file beside the episode's folders gives this episode."""
+    for folder in (episode_path.parent, episode_path.parent.parent):
+        for file, key in site_numbered_files(folder).items():
+            if key == (season, episode) and file.is_file():
+                return file
+    return None
 
 
 def is_multi_episode_file(path):
