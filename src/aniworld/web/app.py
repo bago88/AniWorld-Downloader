@@ -8,7 +8,16 @@ from flask import Flask, jsonify, redirect, request, url_for
 from flask_wtf.csrf import CSRFProtect
 
 from ..logger import get_logger
-from . import apikeys, autosync, db, missing, settings_store, theming, worker
+from . import (
+    apikeys,
+    autosync,
+    db,
+    missing,
+    settings_store,
+    theming,
+    watchlist,
+    worker,
+)
 from .version import get_version
 from .views import ADMIN_ENDPOINTS, register_blueprints
 
@@ -178,6 +187,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             "autosync_enabled": settings_store.autosync_enabled(),
             "missing_page_enabled": settings_store.missing_page_enabled(),
             "recommendations_enabled": settings_store.recommendations_enabled(),
+            "watchlist_enabled": settings_store.watchlist_enabled(),
             "download_widget_enabled": settings_store.download_widget_enabled(),
             "download_controls_enabled": settings_store.download_controls_enabled(),
             "queue_title_link_enabled": settings_store.queue_title_link_enabled(),
@@ -234,6 +244,7 @@ def _start_background_services():
     worker.ensure_started()
     autosync.ensure_started()
     missing.ensure_started()
+    watchlist.ensure_started()
     try:
         from .discord_bot import start_if_enabled
 

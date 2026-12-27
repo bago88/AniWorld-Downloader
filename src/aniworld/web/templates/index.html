@@ -260,6 +260,9 @@
         </button>
         <button class="btn btn-secondary" id="downloadMissingBtn" data-i18n="index.download_missing">Download Missing</button>
         <button class="btn btn-secondary" id="downloadAllBtn" data-i18n="index.download_all">Download All</button>
+        <button class="btn btn-ghost" id="watchSeriesBtn" hidden data-i18n="index.watch"
+          data-i18n-title="index.watch_hint" title="Queue it automatically once episodes are out in this language">
+          Watch for it</button>
       </div>
     </div>
   </div>
@@ -280,6 +283,7 @@
     "DEFAULT_LANGUAGE": default_language,
     "SHOW_ALL_LANGUAGES": show_all_languages,
     "ENGLISH_SUB_DISABLED": english_sub_disabled,
+    "WATCHLIST_ENABLED": watchlist_enabled,
     "GENRE_SITES": genre_sites | list,
     "AUTOSYNC_ENABLED": autosync_enabled and is_admin,
     "STATIC_PROVIDERS": supported_providers | list,

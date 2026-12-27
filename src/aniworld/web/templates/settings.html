@@ -258,8 +258,19 @@
             <span data-i18n="settings.recommendations">Show the recommendations page</span>
           </label>
           <p class="hint" data-i18n="settings.recommendations_hint">
-            Suggests AniWorld anime that are not in the library yet and have at least one episode out, ranked by the
-            genres of the anime you already have. Nothing is downloaded until you press a button.
+            Suggests anime (AniWorld), series (S.to) and movies that are not in the library yet. Anime and series with
+            an episode out are ranked by the genres of the ones you already have. Nothing is downloaded until you press
+            a button.
+          </p>
+
+          <label class="checkbox">
+            <input type="checkbox" id="watchlist" data-setting="watchlist" data-reload="1" />
+            <span data-i18n="settings.watchlist">Watchlist for series without an episode yet</span>
+          </label>
+          <p class="hint" data-i18n="settings.watchlist_hint">
+            New series without an episode get a "Watch for it" button on the recommendations page and in the series
+            dialog. Every three hours their pages are checked; once episodes are out in the chosen language they are
+            queued, and Auto-Sync takes over from there.
           </p>
 
           <label class="checkbox">

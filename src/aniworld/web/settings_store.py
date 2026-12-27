@@ -255,6 +255,11 @@ def missing_auto_scan_enabled():
     return _flag("ANIWORLD_MISSING_AUTO_SCAN")
 
 
+def watchlist_enabled():
+    """Series put on a watchlist are queued once their first episode is out."""
+    return _flag("ANIWORLD_WATCHLIST")
+
+
 def recommendations_enabled():
     """A page suggesting AniWorld anime that are not in the library yet."""
     return _flag("ANIWORLD_RECOMMENDATIONS")
@@ -558,6 +563,7 @@ def read_settings():
         "missing_page": missing_page_enabled(),
         "missing_auto_scan": missing_auto_scan_enabled(),
         "recommendations": recommendations_enabled(),
+        "watchlist": watchlist_enabled(),
         "show_download_size": download_size_enabled(),
         "queue_eta": queue_eta_enabled(),
         **{f"enable_{site}": state for site, state in enabled_sites().items()},
@@ -611,6 +617,7 @@ _BOOL_SETTINGS = {
     "missing_page": "ANIWORLD_MISSING_PAGE",
     "missing_auto_scan": "ANIWORLD_MISSING_AUTO_SCAN",
     "recommendations": "ANIWORLD_RECOMMENDATIONS",
+    "watchlist": "ANIWORLD_WATCHLIST",
     "show_download_size": "ANIWORLD_SHOW_DOWNLOAD_SIZE",
     "queue_eta": "ANIWORLD_QUEUE_ETA",
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
@@ -822,6 +829,7 @@ def _env_sections():
                     "ANIWORLD_RECOMMENDATIONS",
                     _one_or_zero(recommendations_enabled()),
                 ),
+                ("ANIWORLD_WATCHLIST", _one_or_zero(watchlist_enabled())),
                 (
                     "ANIWORLD_DOWNLOAD_CONTROLS",
                     _one_or_zero(download_controls_enabled()),

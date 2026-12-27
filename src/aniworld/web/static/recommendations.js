@@ -1,13 +1,14 @@
-/* Recommendations: AniWorld anime that are not in the library yet.
+/* Recommendations: anime, series and movies that are not in the library yet.
  *
  * The server finds and ranks them in the background; this page shows the
- * result, follows a running scan and queues one series per click.
+ * result per site, follows a running scan, queues one series per click and
+ * keeps the watchlist of series that have no episode yet.
  */
 
 (function () {
   const list = document.getElementById("recList");
   const statusBox = document.getElementById("recStatus");
-  const tasteBox = document.getElementById("recTaste");
+  const watchBox = document.getElementById("recWatchlist");
   const dismissedBox = document.getElementById("recDismissed");
   const scanBtn = document.getElementById("recScan");
 
@@ -16,6 +17,13 @@
 
   let pollTimer = null;
   let lastReload = 0;
+  let watchlistOn = false;
+
+  const SITE_TITLES = {
+    anime: () => t("missing.section_anime", "Anime"),
+    series: () => t("missing.section_series", "TV series"),
+    movies: () => t("rec.section_movies", "Movies")
+  };
 
   function message(text) {
     return `<div class="empty-state">${esc(text)}</div>`;
@@ -31,13 +39,13 @@
     return t("missing.hours_ago", "{h} h ago", { h: Math.round(minutes / 60) });
   }
 
+  const ALL_LANGUAGES = ["German Dub", "German Sub", "English Dub", "English Sub"];
+
   /* ===== Rendering ===== */
-  function languageOptions(entry) {
-    return entry.languages
-      .map(
-        (label) =>
-          `<option value="${esc(label)}"${label === entry.language ? " selected" : ""}>${esc(label)}</option>`
-      )
+  function languageOptions(languages, chosen) {
+    return languages
+      .filter((label) => !(window.ENGLISH_SUB_DISABLED && label === "English Sub"))
+      .map((label) => `<option value="${esc(label)}"${label === chosen ? " selected" : ""}>${esc(label)}</option>`)
       .join("");
   }
 
@@ -46,7 +54,11 @@
     if (entry.year) parts.push(entry.year);
     if (entry.rating) parts.push(entry.rating);
     if (entry.seasons > 1) parts.push(t("rec.seasons", "{n} seasons", { n: entry.seasons }));
-    parts.push(t("rec.episodes_out", "{n} episodes out", { n: entry.released }));
+    parts.push(
+      entry.released
+        ? t("rec.episodes_out", "{n} episodes out", { n: entry.released })
+        : t("rec.nothing_out", "no episode yet")
+    );
     return parts.map(esc).join(" · ");
   }
 
@@ -59,49 +71,138 @@
     return `<div class="rec-why">${esc(text)}</div>`;
   }
 
-  function renderCard(entry) {
+  function actions(entry, soon) {
+    const details = `<a class="btn btn-ghost" href="${esc(detailsLink(entry.series_url))}">${esc(t("missing.details", "Details"))}</a>`;
+    const dismiss = `<button class="btn btn-ghost" data-action="dismiss">${esc(t("rec.dismiss", "Not interested"))}</button>`;
+    if (soon) {
+      const watch = watchlistOn
+        ? `<select data-language>${languageOptions(ALL_LANGUAGES, entry.preferred_language)}</select>
+           <button class="btn btn-primary" data-action="watch">${esc(t("rec.watch", "Watch for it"))}</button>`
+        : "";
+      return watch + details + dismiss;
+    }
+    return `
+      ${entry.languages.length ? `<select data-language>${languageOptions(entry.languages, entry.language)}</select>` : ""}
+      <button class="btn btn-primary" data-action="queue"${entry.language && !entry.queued ? "" : " disabled"}>
+        ${esc(t("rec.queue", "Download"))}</button>
+      ${details}${dismiss}`;
+  }
+
+  function renderCard(entry, soon) {
     const queued = entry.queued
       ? `<span class="status-pill status-queued">${esc(t("missing.queued", "In queue"))}</span>`
       : "";
+    const score = entry.score
+      ? `<div class="rec-score" title="${esc(t("rec.score_hint", "How well it matches your library"))}">${entry.score}%</div>`
+      : "";
     return `
-      <article class="rec-card" data-url="${esc(entry.series_url)}">
+      <article class="rec-card" data-url="${esc(entry.series_url)}" data-title="${esc(entry.title)}">
         <a class="rec-poster" href="${esc(detailsLink(entry.series_url))}">
           <img src="${esc(entry.poster || "")}" alt="" loading="lazy" />
         </a>
         <div class="rec-body">
           <div class="rec-head">
             <div class="rec-title" title="${esc(entry.title)}">${esc(entry.title)}</div>
-            <div class="rec-score" title="${esc(t("rec.score_hint", "How well it matches your library"))}">${entry.score}%</div>
+            ${score}
           </div>
           <div class="library-sub">${facts(entry)} ${queued}</div>
           <div class="rec-genres">${entry.genres.map((genre) => `<span class="rec-genre">${esc(genre)}</span>`).join("")}</div>
           ${why(entry)}
           <p class="rec-desc">${esc(entry.description || "")}</p>
+          <div class="missing-actions">${actions(entry, soon)}</div>
+        </div>
+      </article>`;
+  }
+
+  function renderMovie(movie) {
+    return `
+      <article class="rec-card rec-card-movie" data-url="${esc(movie.url)}">
+        <a class="rec-poster" href="${esc(detailsLink(movie.url))}">
+          <img src="${esc(movie.poster || "")}" alt="" loading="lazy" />
+        </a>
+        <div class="rec-body">
+          <div class="rec-title" title="${esc(movie.title)}">${esc(movie.title)}</div>
+          <div class="library-sub">${esc(movie.site_label)}</div>
           <div class="missing-actions">
-            ${entry.languages.length ? `<select data-language>${languageOptions(entry)}</select>` : ""}
-            <button class="btn btn-primary" data-action="queue"${entry.language && !entry.queued ? "" : " disabled"}>
-              ${esc(t("rec.queue", "Download"))}</button>
-            <a class="btn btn-ghost" href="${esc(detailsLink(entry.series_url))}">${esc(t("missing.details", "Details"))}</a>
+            <a class="btn btn-primary" href="${esc(detailsLink(movie.url))}">${esc(t("rec.open_movie", "Open"))}</a>
             <button class="btn btn-ghost" data-action="dismiss">${esc(t("rec.dismiss", "Not interested"))}</button>
           </div>
         </div>
       </article>`;
   }
 
-  function renderSection(key, title, entries) {
+  function group(title, entries, render) {
     if (!entries.length) return "";
     return `
-      <section class="missing-section" data-section="${key}">
-        <h2 class="missing-section-title">${esc(title)} <span class="missing-section-count">${entries.length}</span></h2>
-        <div class="rec-grid">${entries.map(renderCard).join("")}</div>
-      </section>`;
+      <h3 class="rec-group-title">${esc(title)} <span class="missing-section-count">${entries.length}</span></h3>
+      <div class="rec-grid">${entries.map(render).join("")}</div>`;
   }
 
   function renderTaste(taste) {
-    tasteBox.innerHTML = taste.length
-      ? `<span class="hint">${esc(t("rec.your_genres", "Your genres:"))}</span> ` +
-        taste.map((item) => `<span class="rec-genre">${esc(item.genre)} ${item.share}%</span>`).join("")
-      : "";
+    if (!taste.length) return "";
+    return (
+      `<div class="rec-taste"><span class="hint">${esc(t("rec.your_genres", "Your genres:"))}</span> ` +
+      taste.map((item) => `<span class="rec-genre">${esc(item.genre)} ${item.share}%</span>`).join("") +
+      `</div>`
+    );
+  }
+
+  function renderSiteSection(section) {
+    const body =
+      group(t("rec.section_new", "New"), section.new, (entry) => renderCard(entry, false)) +
+      group(t("rec.section_for_you", "For you"), section.for_you, (entry) => renderCard(entry, false)) +
+      (watchlistOn
+        ? group(t("rec.section_soon", "Coming soon"), section.soon, (entry) => renderCard(entry, true))
+        : "");
+    const counts = t("rec.library_count", "{library_read} of {library} library titles read", section.counts);
+    return `
+      <section class="missing-section" data-section="${section.key}">
+        <h2 class="missing-section-title">${esc(SITE_TITLES[section.key]())}</h2>
+        <div class="hint">${esc(counts)}</div>
+        ${renderTaste(section.taste)}
+        ${body || message(t("rec.none", "No recommendations right now."))}
+      </section>`;
+  }
+
+  function renderMovies(movies) {
+    if (!movies.length) return "";
+    return `
+      <section class="missing-section" data-section="movies">
+        <h2 class="missing-section-title">${esc(SITE_TITLES.movies())} <span class="missing-section-count">${movies.length}</span></h2>
+        <div class="hint">${esc(t("rec.movies_hint", "New on the movie sites and not in your library. Movies are opened and downloaded as usual."))}</div>
+        <div class="rec-grid">${movies.map(renderMovie).join("")}</div>
+      </section>`;
+  }
+
+  const WATCH_STATUS = {
+    waiting: () => t("rec.watch_waiting", "No episode yet"),
+    other_language: (detail) => t("rec.watch_other", "Out, but only in {languages}", { languages: detail }),
+    error: (detail) => t("rec.watch_error", "Could not be checked: {error}", { error: detail })
+  };
+
+  function renderWatchlist(entries) {
+    watchBox.hidden = !watchlistOn;
+    if (!watchlistOn) return;
+    watchBox.querySelector("[data-count]").textContent = entries.length;
+    watchBox.querySelector("[data-rows]").innerHTML = entries.length
+      ? entries
+          .map((entry) => {
+            const status = (WATCH_STATUS[entry.status] || WATCH_STATUS.waiting)(entry.detail);
+            const checked = entry.checked_at
+              ? ` · ${t("missing.checked", "checked {ago}", { ago: timeAgo(entry.checked_at) })}`
+              : "";
+            return `
+            <div class="exclude-result" data-url="${esc(entry.series_url)}">
+              <span class="exclude-result-title">
+                <a href="${esc(detailsLink(entry.series_url))}">${esc(entry.title || entry.series_url)}</a>
+                · ${esc(entry.language)} · ${esc(status)}${esc(checked)}
+              </span>
+              <select data-language>${languageOptions(ALL_LANGUAGES, entry.language)}</select>
+              <button class="btn btn-ghost" data-unwatch>${esc(t("common.remove", "Remove"))}</button>
+            </div>`;
+          })
+          .join("")
+      : message(t("rec.watch_empty", "Nothing on the watchlist."));
   }
 
   function renderDismissed(rows) {
@@ -121,22 +222,20 @@
 
   const PHASES = {
     library: () => t("rec.phase_library", "Reading your library"),
-    catalogue: () => t("rec.phase_catalogue", "Reading AniWorld's lists"),
-    candidates: () => t("rec.phase_candidates", "Reading series pages")
+    catalogue: () => t("rec.phase_catalogue", "Reading the site's lists"),
+    candidates: () => t("rec.phase_candidates", "Reading series pages"),
+    movies: () => t("rec.phase_movies", "Reading the movie sites")
   };
 
-  function renderStatus(scan, counts) {
+  function renderStatus(scan) {
     const parts = [];
     if (scan.running) {
+      const site = SITE_TITLES[scan.site] ? `${SITE_TITLES[scan.site]()}: ` : "";
       const phase = PHASES[scan.phase] ? PHASES[scan.phase]() : "";
       const progress = scan.total ? ` ${scan.done} / ${scan.total}` : "";
-      parts.push(phase + progress + (scan.current ? ` · ${scan.current}` : ""));
+      parts.push(site + phase + progress + (scan.current ? ` · ${scan.current}` : ""));
     } else if (scan.finished_at) {
       parts.push(t("rec.scanned", "Last looked {ago}", { ago: timeAgo(scan.finished_at) }));
-    }
-    if (counts) {
-      parts.push(t("rec.library_count", "{library_read} of {library} library anime read", counts));
-      if (counts.unchecked) parts.push(t("missing.unchecked", "{unchecked} not checked yet", counts));
     }
     const percent = scan.total ? Math.round((scan.done / scan.total) * 100) : 0;
     statusBox.innerHTML =
@@ -148,11 +247,9 @@
   }
 
   function render(data) {
-    renderStatus(data.scan, data.counts);
-    renderTaste(data.taste || []);
-    const html =
-      renderSection("new", t("rec.section_new", "New"), data.new) +
-      renderSection("for_you", t("rec.section_for_you", "For you"), data.for_you);
+    watchlistOn = data.watchlist_enabled;
+    renderStatus(data.scan);
+    const html = data.sections.map(renderSiteSection).join("") + renderMovies(data.movies || []);
     list.innerHTML =
       html ||
       message(
@@ -160,6 +257,7 @@
           ? t("rec.waiting", "Nothing found so far, still looking.")
           : t("rec.none", "No recommendations right now.")
       );
+    renderWatchlist(data.watchlist || []);
     renderDismissed(data.dismissed || []);
   }
 
@@ -193,7 +291,7 @@
     if (!scan.running || Date.now() - lastReload >= RELOAD_MS) {
       follow(await load());
     } else {
-      renderStatus(scan, null);
+      renderStatus(scan);
       follow(scan);
     }
   }
@@ -201,7 +299,7 @@
   async function scan(force) {
     try {
       const status = await apiSend("/api/recommendations/scan", "POST", { force });
-      renderStatus(status, null);
+      renderStatus(status);
       follow(status);
     } catch (error) {
       showToast(error.message);
@@ -228,6 +326,22 @@
     }
   }
 
+  async function watch(card, button) {
+    button.disabled = true;
+    try {
+      await apiSend("/api/watchlist", "POST", {
+        url: card.dataset.url,
+        language: card.querySelector("[data-language]").value,
+        title: card.dataset.title
+      });
+      showToast(t("rec.watched_toast", "On the watchlist"));
+      follow(await load());
+    } catch (error) {
+      showToast(error.message);
+      button.disabled = false;
+    }
+  }
+
   async function dismiss(card) {
     try {
       await apiSend("/api/recommendations/dismiss", "POST", { url: card.dataset.url });
@@ -242,7 +356,41 @@
     const action = event.target.closest("[data-action]");
     if (!card || !action) return;
     if (action.dataset.action === "queue") queueSeries(card, action);
+    else if (action.dataset.action === "watch") watch(card, action);
     else if (action.dataset.action === "dismiss") dismiss(card);
+  });
+
+  watchBox.addEventListener("click", async (event) => {
+    const check = event.target.closest("[data-watch-check]");
+    if (check) {
+      try {
+        await apiSend("/api/watchlist/check", "POST", {});
+        showToast(t("rec.watch_checking", "Checking the watchlist in the background"));
+      } catch (error) {
+        showToast(error.message);
+      }
+      return;
+    }
+    const row = event.target.closest("[data-url]");
+    if (!row || !event.target.closest("[data-unwatch]")) return;
+    try {
+      await apiSend("/api/watchlist", "DELETE", { url: row.dataset.url });
+      follow(await load());
+    } catch (error) {
+      showToast(error.message);
+    }
+  });
+
+  watchBox.addEventListener("change", async (event) => {
+    const select = event.target.closest("[data-language]");
+    const row = event.target.closest("[data-url]");
+    if (!select || !row) return;
+    try {
+      await apiSend("/api/watchlist", "POST", { url: row.dataset.url, language: select.value });
+      follow(await load());
+    } catch (error) {
+      showToast(error.message);
+    }
   });
 
   dismissedBox.addEventListener("click", async (event) => {

@@ -18,6 +18,14 @@ OLD_MATCH = f"{BASE}/old-match"
 OLD_MISMATCH = f"{BASE}/old-mismatch"
 EMPTY = f"{BASE}/empty"
 ON_DISK = f"{BASE}/on-disk"
+STO = "https://serienstream.to/serie"
+STO_LIB = f"{STO}/sto-lib"
+STO_NEW = f"{STO}/sto-new"
+STO_GENRE = f"{STO}/sto-genre"
+STO_SOON = f"{STO}/sto-soon"
+MOVIE = "https://megakino34.com/films/1-new-movie.html"
+MOVIE_SERIAL = "https://megakino34.com/serials/2-some-show-1-staffel.html"
+MOVIE_OWNED = "https://filmpalast.to/stream/owned-movie-2025"
 THIS_YEAR = datetime.now().year
 
 
@@ -108,6 +116,34 @@ def _catalogue_pages():
             "2019",
             [_season(ON_DISK, 1, [(1, sub)])],
         ),
+        STO_LIB: lambda: _series(
+            STO_LIB,
+            "Sto Lib",
+            ["Drama", "Krimi"],
+            "2020",
+            [_season(STO_LIB, 1, [(1, dub)])],
+        ),
+        STO_NEW: lambda: _series(
+            STO_NEW,
+            "Sto New",
+            ["Drama", "Krimi"],
+            str(THIS_YEAR),
+            [_season(STO_NEW, 1, [(1, dub), (2, dub)])],
+        ),
+        STO_GENRE: lambda: _series(
+            STO_GENRE,
+            "Sto Genre",
+            ["Drama", "Krimi", "Historie"],
+            "2010",
+            [_season(STO_GENRE, 1, [(1, dub)])],
+        ),
+        STO_SOON: lambda: _series(
+            STO_SOON,
+            "Sto Soon",
+            ["Drama"],
+            str(THIS_YEAR + 1),
+            [_season(STO_SOON, 1, [(1, [])])],
+        ),
     }
 
 
@@ -121,9 +157,13 @@ def site(monkeypatch):
         return served.pages[url]()
 
     def resolve(url):
-        if not url.startswith("https://aniworld.to/"):
-            raise ValueError(f"Unsupported URL: {url}")
-        return SimpleNamespace(name="AniWorld", series_cls=series_cls)
+        for prefix, name in (
+            ("https://aniworld.to/", "AniWorld"),
+            ("https://serienstream.to/", "SerienStream"),
+        ):
+            if url.startswith(prefix):
+                return SimpleNamespace(name=name, series_cls=series_cls)
+        raise ValueError(f"Unsupported URL: {url}")
 
     def card(url):
         return {"url": url, "title": url.rsplit("/", 1)[-1]}
@@ -151,6 +191,27 @@ def site(monkeypatch):
         fetch_genre_animes=listed(
             "genre", {"results": [card(OLD_MATCH), card(OLD_MISMATCH)]}
         ),
+        fetch_new_series=listed("sto new", [card(STO_NEW), card(STO_SOON)]),
+        fetch_popular_series=listed("sto popular", [card(STO_LIB)]),
+        fetch_new_sto_episodes=listed("sto feed", []),
+        fetch_s_to_genres=listed("sto genres", [{"name": "Drama", "slug": "drama"}]),
+        query_s_to=lambda **kwargs: (
+            served.lists.append(("sto genre", kwargs))
+            or [{"title": "Sto Genre", "link": "/serie/sto-genre"}]
+        ),
+        fetch_popular_movies=listed(
+            "megakino",
+            [
+                {"url": MOVIE, "title": "New Movie", "poster_url": "m.jpg"},
+                {"url": MOVIE_SERIAL, "title": "Some Show - 1 Staffel"},
+            ],
+        ),
+        fetch_filmpalast_movies=listed(
+            "filmpalast", [{"url": MOVIE_OWNED, "title": "Owned Movie (2025)"}]
+        ),
+        fetch_filmo_movies=listed("filmo", []),
+        fetch_kinox_movies=listed("kinox", []),
+        fetch_moflix_movies=listed("moflix", []),
     )
     monkeypatch.setattr(missing, "resolve_provider", resolve)
     monkeypatch.setattr(recommendations, "resolve_provider", resolve)
@@ -195,6 +256,12 @@ def library(downloads):
     )
     db.set_queue_status(db.get_queue()[0]["id"], "completed")
     return downloads
+
+
+def _anime(overview):
+    return next(
+        section for section in overview["sections"] if section["key"] == "anime"
+    )
 
 
 def _titles(entries):
@@ -242,7 +309,7 @@ def test_the_flag_survives_the_settings_api(client):
 # ---------------------------------------------------------------------------
 def test_a_scan_suggests_new_and_matching_series_not_in_the_library(library, site):
     recommendations.request_scan()
-    overview = recommendations.overview()
+    overview = _anime(recommendations.overview())
 
     assert _titles(overview["new"]) == ["Fresh"]
     assert _titles(overview["for_you"]) == ["Old Match"]
@@ -262,20 +329,20 @@ def test_a_scan_suggests_new_and_matching_series_not_in_the_library(library, sit
 
 def test_language_chips_are_not_genres(library, site):
     recommendations.request_scan()
-    genres = {item["genre"] for item in recommendations.overview()["taste"]}
+    genres = {item["genre"] for item in _anime(recommendations.overview())["taste"]}
     assert "Ger" not in genres
 
 
 def test_series_without_a_released_episode_are_left_out(library, site):
     recommendations.request_scan()
-    overview = recommendations.overview()
+    overview = _anime(recommendations.overview())
     assert EMPTY in site.fetched
     assert "Empty" not in _titles(overview["new"] + overview["for_you"])
 
 
 def test_series_in_the_library_are_left_out_even_without_a_link(library, site):
     recommendations.request_scan()
-    overview = recommendations.overview()
+    overview = _anime(recommendations.overview())
     shown = _titles(overview["new"] + overview["for_you"])
     assert "Example" not in shown
     assert "On Disk" not in shown
@@ -289,7 +356,7 @@ def test_the_strongest_library_genres_are_searched(library, site):
 
 def test_a_library_without_links_still_gets_new_series(downloads, site):
     recommendations.request_scan()
-    overview = recommendations.overview()
+    overview = _anime(recommendations.overview())
     assert "Fresh" in _titles(overview["new"])
     assert overview["for_you"] == []
     assert not [entry for entry in site.lists if entry[0] in ("genres", "genre")]
@@ -313,7 +380,7 @@ def test_a_series_with_nothing_out_is_read_again_sooner(library, site, monkeypat
     monkeypatch.setattr(recommendations.time, "time", lambda: real_time() + later)
     site.fetched.clear()
     recommendations.request_scan(force=True)
-    assert site.fetched == [EMPTY]
+    assert sorted(site.fetched) == sorted([EMPTY, STO_SOON])
 
 
 def test_score_compares_with_the_library_s_best_mix():
@@ -335,11 +402,12 @@ def test_a_dismissed_series_stays_hidden_until_shown_again(
     response = client.post("/api/recommendations/dismiss", json={"url": FRESH})
     assert response.status_code == 200
     overview = client.get("/api/recommendations").get_json()
-    assert "Fresh" not in _titles(overview["new"])
+    assert "Fresh" not in _titles(_anime(overview)["new"])
     assert overview["dismissed"] == [{"series_url": FRESH, "title": "Fresh"}]
 
     client.delete("/api/recommendations/dismiss", json={"url": FRESH})
-    assert "Fresh" in _titles(client.get("/api/recommendations").get_json()["new"])
+    overview = client.get("/api/recommendations").get_json()
+    assert "Fresh" in _titles(_anime(overview)["new"])
 
 
 def test_only_aniworld_series_can_be_dismissed(client, enabled):
@@ -388,7 +456,7 @@ def test_the_same_series_is_not_queued_twice(client, enabled, library, site):
     body = {"url": FRESH, "language": "German Sub"}
     assert client.post("/api/recommendations/queue", json=body).status_code == 200
     assert client.post("/api/recommendations/queue", json=body).status_code == 409
-    fresh = client.get("/api/recommendations").get_json()["new"][0]
+    fresh = _anime(client.get("/api/recommendations").get_json())["new"][0]
     assert fresh["queued"] is True
 
 
@@ -432,8 +500,218 @@ def test_new_series_go_where_most_library_anime_are(downloads, site, tmp_path):
 
 def test_the_language_of_earlier_downloads_is_preselected(library, site):
     recommendations.request_scan()
-    old = recommendations.overview()["for_you"][0]
+    old = _anime(recommendations.overview())["for_you"][0]
     # Old Match is only out in German Sub, so that is what it offers
     assert old["languages"] == ["German Sub"]
     assert old["language"] == "German Sub"
-    assert recommendations.preferred_language() == "German Dub"
+    anime = recommendations.SITES[0]
+    assert recommendations.preferred_language(anime) == "German Dub"
+
+
+# ---------------------------------------------------------------------------
+# Series from S.to and movies
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def sto_library(library):
+    _put_file(library / "Sto Lib (2020)", "Sto Lib")
+    db.add_to_queue(
+        title="Sto Lib",
+        series_url=STO_LIB,
+        episodes=[f"{STO_LIB}/staffel-1/episode-1"],
+        language="German Dub",
+        provider="VOE",
+    )
+    db.set_queue_status(db.get_queue()[0]["id"], "completed")
+    return library
+
+
+def _section(overview, key):
+    return next(section for section in overview["sections"] if section["key"] == key)
+
+
+def test_series_from_s_to_get_their_own_section_and_taste(sto_library, site):
+    recommendations.request_scan()
+    series = _section(recommendations.overview(), "series")
+    assert _titles(series["new"]) == ["Sto New"]
+    assert _titles(series["for_you"]) == ["Sto Genre"]
+    assert series["new"][0]["why"] == {
+        "genres": ["Drama", "Krimi"],
+        "like": ["Sto Lib"],
+    }
+    assert {item["genre"] for item in series["taste"]} == {"Drama", "Krimi"}
+    # The anime taste is not mixed with it
+    anime = _section(recommendations.overview(), "anime")
+    assert "Drama" not in {item["genre"] for item in anime["taste"]}
+    assert (
+        "sto genre",
+        {"genre": "drama", "sort": "latest", "limit": 30},
+    ) in site.lists
+
+
+def test_a_switched_off_site_has_no_section(sto_library, site, monkeypatch):
+    monkeypatch.setenv("ANIWORLD_ENABLE_STO", "0")
+    recommendations.request_scan()
+    keys = [section["key"] for section in recommendations.overview()["sections"]]
+    assert keys == ["anime"]
+    assert not [entry for entry in site.lists if entry[0].startswith("sto")]
+
+
+def test_movies_list_new_ones_that_are_not_on_disk(library, site):
+    (library / "Owned Movie.mkv").write_bytes(b"x")
+    recommendations.request_scan()
+    movies = recommendations.overview()["movies"]
+    assert [movie["title"] for movie in movies] == ["New Movie"]
+    assert movies[0]["site"] == "megakino"
+
+
+def test_a_movie_can_be_dismissed(client, enabled, library, site):
+    recommendations.request_scan()
+    assert (
+        client.post("/api/recommendations/dismiss", json={"url": MOVIE}).status_code
+        == 200
+    )
+    movies = client.get("/api/recommendations").get_json()["movies"]
+    assert MOVIE not in [movie["url"] for movie in movies]
+
+
+def test_s_to_series_go_where_most_s_to_series_are(sto_library, site, tmp_path):
+    series_root = tmp_path / "serien"
+    path_id = db.add_custom_path("Serien", str(series_root))
+    _put_file(series_root / "Sto Other (2019)", "Sto Other")
+    db.add_to_queue(
+        title="Sto Other",
+        series_url=f"{STO}/sto-other",
+        episodes=[f"{STO}/sto-other/staffel-1/episode-1"],
+        language="German Dub",
+        provider="VOE",
+        custom_path_id=path_id,
+    )
+    # Two S.to series: one in the default root, one here; anime stay apart
+    _put_file(series_root / "Sto Third (2018)", "Sto Third")
+    db.add_to_queue(
+        title="Sto Third",
+        series_url=f"{STO}/sto-third",
+        episodes=[f"{STO}/sto-third/staffel-1/episode-1"],
+        language="German Dub",
+        provider="VOE",
+        custom_path_id=path_id,
+    )
+    recommendations.queue_series(STO_NEW, "German Dub")
+    item = next(row for row in db.get_queue() if row["series_url"] == STO_NEW)
+    assert item["custom_path_id"] == path_id
+
+
+# ---------------------------------------------------------------------------
+# Coming soon and the watchlist
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def watching(monkeypatch):
+    monkeypatch.setenv("ANIWORLD_WATCHLIST", "1")
+
+
+def test_coming_soon_lists_new_series_without_an_episode(library, site, watching):
+    recommendations.request_scan()
+    overview = recommendations.overview()
+    assert _titles(_section(overview, "anime")["soon"]) == ["Empty"]
+    assert _titles(_section(overview, "series")["soon"]) == ["Sto Soon"]
+
+
+def test_watchlist_api_is_gone_while_its_flag_is_off(client, enabled):
+    assert client.get("/api/watchlist").status_code == 404
+    assert client.post("/api/watchlist/check").status_code == 404
+
+
+def test_a_watched_series_leaves_coming_soon(client, enabled, library, site, watching):
+    recommendations.request_scan()
+    response = client.post(
+        "/api/watchlist",
+        json={"url": EMPTY, "language": "German Sub", "title": "Empty"},
+    )
+    assert response.status_code == 200
+    overview = client.get("/api/recommendations").get_json()
+    assert _section(overview, "anime")["soon"] == []
+    assert [(e["title"], e["language"]) for e in overview["watchlist"]] == [
+        ("Empty", "German Sub")
+    ]
+
+
+def test_a_series_in_the_library_cannot_be_watched(
+    client, enabled, library, site, watching
+):
+    response = client.post(
+        "/api/watchlist", json={"url": OWNED, "language": "German Dub"}
+    )
+    assert response.status_code == 409
+
+
+def test_the_check_waits_until_an_episode_is_out_in_the_language(
+    library, site, watching
+):
+    from aniworld.web import watchlist
+
+    watchlist.add(EMPTY, "German Dub", "Empty")
+    assert watchlist.check_all() == {"waiting": 1}
+
+    site.pages[EMPTY] = lambda: _series(
+        EMPTY,
+        "Empty",
+        ["Action"],
+        str(THIS_YEAR),
+        [_season(EMPTY, 1, [(1, ["German Sub"])])],
+    )
+    assert watchlist.check_all() == {"other_language": 1}
+    entry = watchlist.entries()[0]
+    assert (entry["status"], entry["detail"]) == ("other_language", "German Sub")
+    assert not [row for row in db.get_queue() if row["series_url"] == EMPTY]
+
+    site.pages[EMPTY] = lambda: _series(
+        EMPTY,
+        "Empty",
+        ["Action"],
+        str(THIS_YEAR),
+        [_season(EMPTY, 1, [(1, ["German Dub"]), (2, ["German Dub"]), (3, [])])],
+    )
+    assert watchlist.check_all() == {"queued": 1}
+    assert watchlist.entries() == []
+    item = next(row for row in db.get_queue() if row["series_url"] == EMPTY)
+    assert item["source"] == "watchlist"
+    assert item["language"] == "German Dub"
+    assert item["total_episodes"] == 2
+
+
+def test_a_check_that_cannot_read_the_page_keeps_the_entry(library, site, watching):
+    from aniworld.web import watchlist
+
+    watchlist.add(EMPTY, "German Dub", "Empty")
+
+    def broken():
+        raise ConnectionError("down")
+
+    site.pages[EMPTY] = broken
+    assert watchlist.check_all() == {"error": 1}
+    assert watchlist.entries()[0]["status"] == "error"
+
+
+def test_changing_the_language_of_a_watched_series(
+    client, enabled, library, site, watching
+):
+    client.post("/api/watchlist", json={"url": EMPTY, "language": "German Dub"})
+    client.post("/api/watchlist", json={"url": EMPTY, "language": "German Sub"})
+    entries = client.get("/api/watchlist").get_json()["entries"]
+    assert [entry["language"] for entry in entries] == ["German Sub"]
+    client.delete("/api/watchlist", json={"url": EMPTY})
+    assert client.get("/api/watchlist").get_json()["entries"] == []
+
+
+def test_the_home_page_offers_watching_only_when_enabled(client, monkeypatch):
+    assert '"WATCHLIST_ENABLED": false' in client.get("/").get_data(as_text=True)
+    monkeypatch.setenv("ANIWORLD_WATCHLIST", "1")
+    assert '"WATCHLIST_ENABLED": true' in client.get("/").get_data(as_text=True)
+
+
+def test_the_watchlist_flag_survives_the_settings_api(client):
+    assert client.put("/api/settings", json={"watchlist": True}).status_code == 200
+    assert client.get("/api/settings").get_json()["watchlist"] is True
+    assert "ANIWORLD_WATCHLIST=1" in client.get("/api/settings/env").get_data(
+        as_text=True
+    )

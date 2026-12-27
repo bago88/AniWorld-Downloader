@@ -234,6 +234,17 @@ _TABLES = (
         value TEXT
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS watchlist (
+        series_url TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        language TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'waiting',
+        detail TEXT NOT NULL DEFAULT '',
+        checked_at REAL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
 )
 
 # Created after the migrations, since some cover columns that older databases lack.
@@ -1334,3 +1345,38 @@ def set_recommendation_state(key, value):
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, json.dumps(value)),
         )
+
+
+# ---------------------------------------------------------------------------
+# Watchlist
+# ---------------------------------------------------------------------------
+def watchlist_entries():
+    with session() as conn:
+        return _rows(
+            conn, "SELECT * FROM watchlist ORDER BY title COLLATE NOCASE, series_url"
+        )
+
+
+def add_watchlist_entry(series_url, title, language):
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO watchlist (series_url, title, language) VALUES (?, ?, ?) "
+            "ON CONFLICT(series_url) DO UPDATE SET language = excluded.language, "
+            "title = CASE WHEN excluded.title != '' THEN excluded.title "
+            "ELSE watchlist.title END, status = 'waiting', detail = ''",
+            (series_url, title, language),
+        )
+
+
+def update_watchlist_entry(series_url, status, detail=""):
+    with session() as conn:
+        conn.execute(
+            "UPDATE watchlist SET status = ?, detail = ?, checked_at = ? "
+            "WHERE series_url = ?",
+            (status, detail, time.time(), series_url),
+        )
+
+
+def remove_watchlist_entry(series_url):
+    with session() as conn:
+        conn.execute("DELETE FROM watchlist WHERE series_url = ?", (series_url,))

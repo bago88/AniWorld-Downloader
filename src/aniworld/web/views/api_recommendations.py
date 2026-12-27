@@ -2,8 +2,8 @@
 
 from flask import abort, jsonify, request
 
-from .. import recommendations
-from ..settings_store import recommendations_enabled
+from .. import recommendations, watchlist
+from ..settings_store import recommendations_enabled, watchlist_enabled
 
 
 def register(bp):
@@ -20,6 +20,10 @@ def register(bp):
         view_func=recommendations_dismiss,
         methods=["POST", "DELETE"],
     )
+    bp.add_url_rule(
+        "/watchlist", view_func=watchlist_view, methods=["GET", "POST", "DELETE"]
+    )
+    bp.add_url_rule("/watchlist/check", view_func=watchlist_check, methods=["POST"])
 
 
 def _guard():
@@ -80,4 +84,34 @@ def recommendations_dismiss():
             recommendations.dismiss(url)
     except recommendations.RecommendationError as exc:
         return _error(exc)
+    return jsonify({"ok": True})
+
+
+def _watchlist_guard():
+    if not watchlist_enabled():
+        abort(404)
+
+
+def watchlist_view():
+    _watchlist_guard()
+    if request.method == "GET":
+        return jsonify({"entries": watchlist.entries()})
+    data = _body()
+    url = data.get("url")
+    if not isinstance(url, str) or not url:
+        return jsonify({"error": "url is required"}), 400
+    if request.method == "DELETE":
+        watchlist.remove(url)
+        return jsonify({"ok": True})
+    try:
+        series_url = watchlist.add(url, data.get("language"), data.get("title") or "")
+    except watchlist.WatchlistError as exc:
+        return _error(exc)
+    return jsonify({"series_url": series_url})
+
+
+def watchlist_check():
+    """Check every watched series now, in the background."""
+    _watchlist_guard()
+    watchlist.request_check()
     return jsonify({"ok": True})
