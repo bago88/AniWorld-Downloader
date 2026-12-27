@@ -372,27 +372,74 @@ def downloaded_episode_urls(series, episodes):
     return found
 
 
-def downloaded_folder_names():
-    """Title names present in any download root, used for the 'downloaded' badge:
-    folders, and movies kept as a single video file without a folder."""
+# Folders inside a title folder that hold its episodes or extras, not more titles
+_SEASON_FOLDER_RE = re.compile(
+    r"^(?:season|staffel|specials?|extras?|featurettes?)\b", re.IGNORECASE
+)
+# How deep movies are looked for below a title folder, as in
+# "Marvel/Other Marvel films/Deadpool (2016).mkv"
+TITLE_FOLDER_DEPTH = 2
+
+
+def _skipped(name):
+    return name.startswith((".", "@", "#"))
+
+
+def _movie_files_below(folder, depth, names, video_extensions):
+    """Movies kept inside a collection folder: video files that are no episodes."""
+    try:
+        with os.scandir(folder) as entries:
+            entries = list(entries)
+    except OSError:
+        return
+    for entry in entries:
+        if _skipped(entry.name):
+            continue
+        try:
+            is_dir = entry.is_dir()
+        except OSError:
+            continue
+        if is_dir:
+            if depth > 1 and not _SEASON_FOLDER_RE.match(entry.name):
+                _movie_files_below(entry.path, depth - 1, names, video_extensions)
+            continue
+        stem, extension = os.path.splitext(entry.name)
+        if extension.lower() in video_extensions and not EPISODE_FILE_RE.search(stem):
+            names.add(stem)
+
+
+def library_title_names():
+    """Every title name in the library roots: title folders, movies kept as a
+    single file, and movies inside collection folders."""
     from .library import VIDEO_EXTENSIONS
 
     names = set()
     for base in paths.scan_bases():
-        if not base.is_dir():
-            continue
         try:
-            entries = list(base.iterdir())
+            with os.scandir(base) as entries:
+                entries = list(entries)
         except OSError:
             continue
         for entry in entries:
-            if entry.name.startswith("."):
+            if _skipped(entry.name):
                 continue
-            if entry.is_dir():
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                continue
+            if is_dir:
                 names.add(entry.name)
-            elif entry.suffix.lower() in VIDEO_EXTENSIONS:
-                names.add(entry.stem)
-    return sorted(names)
+                _movie_files_below(
+                    entry.path, TITLE_FOLDER_DEPTH, names, VIDEO_EXTENSIONS
+                )
+            elif os.path.splitext(entry.name)[1].lower() in VIDEO_EXTENSIONS:
+                names.add(os.path.splitext(entry.name)[0])
+    return names
+
+
+def downloaded_folder_names():
+    """Title names present in any download root, used for the 'downloaded' badge."""
+    return sorted(library_title_names())
 
 
 def mangafire_format():

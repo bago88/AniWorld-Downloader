@@ -21,7 +21,6 @@ Series pages are read one after another through the pacer the missing scan
 uses for that site, so both never hit a site at the same time.
 """
 
-import os
 import re
 import threading
 import time
@@ -30,10 +29,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import urljoin
 
-from ..config import VIDEO_EXTENSIONS
 from ..logger import get_logger
 from ..providers import resolve_provider
-from . import db, media, missing, paths
+from . import db, media, missing
 from .settings_store import (
     default_language,
     english_sub_disabled,
@@ -269,21 +267,8 @@ def library_series():
 
 
 def _library_names():
-    """Every title folder and loose video file name in the library roots."""
-    names = []
-    for base in paths.scan_bases():
-        try:
-            with os.scandir(base) as entries:
-                for entry in entries:
-                    if entry.name.startswith("."):
-                        continue
-                    if entry.is_dir():
-                        names.append(entry.name)
-                    elif os.path.splitext(entry.name)[1].lower() in VIDEO_EXTENSIONS:
-                        names.append(os.path.splitext(entry.name)[0])
-        except OSError:
-            continue
-    return names
+    """Every title folder and movie file name in the library roots."""
+    return list(media.library_title_names())
 
 
 class _Owned:

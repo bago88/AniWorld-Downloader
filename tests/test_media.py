@@ -189,6 +189,26 @@ def test_loose_files_other_than_videos_are_not_listed(downloads):
     assert media.downloaded_folder_names() == []
 
 
+def test_movies_inside_collection_folders_count_as_downloaded(downloads):
+    saga = downloads / "Fast & Furious (Filmreihe)"
+    saga.mkdir()
+    (saga / "Fast & Furious 6 (2013) [imdbid-tt1905041].mkv").write_bytes(b"x")
+    other = downloads / "Avengers" / "sonstige Marvel-Filme"
+    other.mkdir(parents=True)
+    (other / "Deadpool (2016) [imdbid-tt1431045].mp4").write_bytes(b"x")
+    # Episodes in a series folder are no titles of their own
+    season = downloads / "Naruto" / "Season 01"
+    season.mkdir(parents=True)
+    (season / "Naruto S01E001.mkv").write_bytes(b"x")
+    assert media.downloaded_folder_names() == [
+        "Avengers",
+        "Deadpool (2016) [imdbid-tt1431045]",
+        "Fast & Furious (Filmreihe)",
+        "Fast & Furious 6 (2013) [imdbid-tt1905041]",
+        "Naruto",
+    ]
+
+
 def test_a_movie_kept_as_a_single_file_counts_as_downloaded(downloads):
     (downloads / "Cash Truck (2021) [imdbid-tt11083552].mkv").write_bytes(b"x")
     (downloads / "Spider-Man No Way Home (2021).mp4").write_bytes(b"x")
