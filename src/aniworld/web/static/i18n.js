@@ -354,6 +354,8 @@
         "Serien aus der Bibliothek, bei denen auf AniWorld oder S.to Folgen erschienen sind, die noch nicht auf der Platte liegen. Geprüft wird nur, wenn du „Jetzt prüfen“ (nur fällige Serien) oder „Alle neu prüfen“ drückst; die Serien werden dann im Hintergrund nacheinander abgefragt. Geladen wird erst, wenn du einen Knopf drückst.",
       "missing.check_all": "Alle neu prüfen",
       "missing.check_due": "Jetzt prüfen",
+      "index.more_parts": "Weitere Teile",
+      "index.more_parts_hint": "Sucht auf dieser Seite nach weiteren Filmen der Reihe",
       "quality_hint.cam": "CAM: im Kino mit Kamera abgefilmt. Wackeliges Bild, Saalton, oft Köpfe im Bild.",
       "quality_hint.ts": "TS (Telesync): im Kino abgefilmt, Ton direkt von der Vorführung. Schwaches Bild, brauchbarer Ton.",
       "quality_hint.tc": "TC (Telecine): von der Filmrolle abgetastet. Besser als TS, aber weit weg von einem richtigen Release.",

@@ -64,6 +64,19 @@
     Japanese: { flags: ["jp"], text: "Dub", css: "badge-german-dub" }
   };
 
+  const MOVIE_SITES = ["megakino", "moflix", "kinox", "filmpalast", "filmo"];
+
+  // The series name a film's parts share: "Fast & Furious 6 (2013)" ->
+  // "Fast & Furious", "John Wick: Kapitel 4" -> "John Wick"
+  function franchiseName(title) {
+    let name = title.replace(/\s*[([].*$/, "");
+    // "Harry Potter und der Stein der Weisen", "Indiana Jones and the ..."
+    name = name.split(/\s*:\s*|\s+[-\u2013\u2014]\s+|\s+(?:und|and)\s+(?:der|die|das|the)\s+/i)[0];
+    name = name.replace(/\s+(?:teil|part|kapitel|chapter|vol\.?|volume)\s*\S+$/i, "");
+    name = name.replace(/\s+(?:\d{1,2}|[IVX]{1,4})$/, "");
+    return name.trim() || title;
+  }
+
   // Any site can be switched off in the settings, so the page opens on the
   // first tab that is actually there rather than on a fixed one
   const firstSite = () => (siteButtons[0] ? siteButtons[0].dataset.site : "aniworld");
@@ -703,6 +716,9 @@
       if (series.poster_url) el("seriesPoster").src = series.poster_url;
       el("seriesGenres").textContent = (series.genres || []).join(", ");
       el("seriesYear").textContent = series.release_year || "";
+      const moreParts = el("seriesMoreParts");
+      moreParts.hidden = !MOVIE_SITES.includes(currentSite);
+      moreParts.dataset.keyword = franchiseName(seriesTitle);
       const qualityBox = el("seriesQuality");
       qualityBox.hidden = !series.quality;
       qualityBox.innerHTML = series.quality
@@ -1104,6 +1120,14 @@
   downloadSelectedBtn.addEventListener("click", () => startDownload("selected"));
   downloadMissingBtn.addEventListener("click", () => startDownload("missing"));
   downloadAllBtn.addEventListener("click", () => startDownload("all"));
+
+  // One search on the same site; the downloaded badges show which parts are there
+  el("seriesMoreParts").addEventListener("click", (event) => {
+    closeModal("seriesOverlay");
+    searchInput.value = event.currentTarget.dataset.keyword;
+    doSearch();
+    searchInput.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   seriesOverlay.addEventListener("modal-closed", () => {
     openToken += 1;

@@ -928,6 +928,10 @@ body[data-site="htv"] {
   border-radius: 6px;
 }
 
+.series-more-parts {
+  margin-top: 8px;
+}
+
 .series-release {
   font-family: monospace;
   font-size: 0.75rem;
