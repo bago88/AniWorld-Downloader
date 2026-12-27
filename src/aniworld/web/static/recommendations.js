@@ -119,14 +119,22 @@
   }
 
   function renderMovie(movie) {
+    const score = movie.score
+      ? `<div class="rec-score" title="${esc(t("rec.score_hint", "How well it matches your library"))}">${movie.score}%</div>`
+      : "";
     return `
       <article class="rec-card rec-card-movie" data-url="${esc(movie.url)}">
         <a class="rec-poster" href="${esc(detailsLink(movie.url))}">
           <img src="${esc(movie.poster || "")}" alt="" loading="lazy" />
         </a>
         <div class="rec-body">
-          <div class="rec-title" title="${esc(movie.title)}">${esc(movie.title)}</div>
+          <div class="rec-head">
+            <div class="rec-title" title="${esc(movie.title)}">${esc(movie.title)}</div>
+            ${score}
+          </div>
           <div class="library-sub">${esc(movie.site_label)}</div>
+          <div class="rec-genres">${(movie.genres || []).map((genre) => `<span class="rec-genre">${esc(genre)}</span>`).join("")}</div>
+          ${movie.why ? why(movie) : ""}
           <div class="missing-actions">
             <a class="btn btn-primary" href="${esc(detailsLink(movie.url))}">${esc(t("rec.open_movie", "Open"))}</a>
             <button class="btn btn-ghost" data-action="dismiss">${esc(t("rec.dismiss", "Not interested"))}</button>
@@ -178,20 +186,26 @@
   }
 
   function renderMovies(movies, running) {
-    const body = movies.length
-      ? `<div class="rec-grid">${movies.map(renderMovie).join("")}</div>`
-      : message(
+    const count = movies.new.length + movies.for_you.length;
+    const body =
+      group(t("rec.section_new", "New"), movies.new, renderMovie) +
+      group(t("rec.section_for_you", "For you"), movies.for_you, renderMovie);
+    const hint = movies.library
+      ? t("rec.movies_library", "Ranked by the genres of your {n} movies in Jellyfin.", { n: movies.library })
+      : t("rec.movies_no_taste", "Connect Jellyfin in the settings to rank movies by the genres of your movies.");
+    return `
+      <section class="missing-section" data-section="movies" data-count="${count}">
+        <h2 class="missing-section-title">${esc(SITE_TITLES.movies())} <span class="missing-section-count">${count}</span></h2>
+        <div class="hint">${esc(hint)} ${esc(t("rec.movies_open", "Movies are opened and downloaded as usual."))}</div>
+        ${renderTaste(movies.taste || [])}
+        ${body || message(
           running
             ? t("rec.waiting", "Nothing found so far, still looking.")
             : t("rec.no_movies", "No new movies that are not in your library.")
-        );
-    return `
-      <section class="missing-section" data-section="movies" data-count="${movies.length}">
-        <h2 class="missing-section-title">${esc(SITE_TITLES.movies())} <span class="missing-section-count">${movies.length}</span></h2>
-        <div class="hint">${esc(t("rec.movies_hint", "New on the movie sites and not in your library. Movies are opened and downloaded as usual."))}</div>
-        ${body}
+        )}
       </section>`;
   }
+
 
   const WATCH_STATUS = {
     waiting: () => t("rec.watch_waiting", "No episode yet"),
@@ -270,7 +284,7 @@
     watchlistOn = data.watchlist_enabled;
     renderStatus(data.scan);
     const html =
-      data.sections.map(renderSiteSection).join("") + renderMovies(data.movies || [], data.scan.running);
+      data.sections.map(renderSiteSection).join("") + renderMovies(data.movies || { new: [], for_you: [], taste: [] }, data.scan.running);
     const never = !data.scan.running && !data.scan.finished_at;
     list.innerHTML = never
       ? message(t("rec.never", "Not looked yet. Press \"Look again\"."))

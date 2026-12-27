@@ -43,6 +43,7 @@ PATH_MAP_SEPARATOR = "|"
 _cache_lock = threading.Lock()
 _user_ids = {}
 _progress_cache = {}
+_movies_cache = {}
 
 
 class JellyfinError(ValueError):
@@ -305,11 +306,57 @@ def series_progress():
     return dict(progress)
 
 
+def _fetch_movies():
+    user_id = quote(str(_user_id()), safe="")
+    response = _request(
+        "GET",
+        f"/Users/{user_id}/Items?IncludeItemTypes=Movie&Recursive=true"
+        "&Fields=Path,Genres&EnableUserData=true",
+    )
+    movies = []
+    for item in (response.json() or {}).get("Items") or []:
+        title = str(item.get("Name") or "").strip()
+        if title:
+            movies.append(
+                {
+                    "title": title,
+                    "genres": [str(genre) for genre in item.get("Genres") or ()],
+                    "watched": _played_fraction(item),
+                }
+            )
+    return movies
+
+
+def library_movies():
+    """[{title, genres, watched}] of the Jellyfin user's movies. Never raises.
+
+    Empty when the integration is off, not set up or the server is unreachable.
+    """
+    if not enabled() or not server_url() or not api_key() or not username():
+        return []
+    key = ("movies", *_config_key())
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _movies_cache.get(key)
+        if cached and cached[0] > now:
+            return list(cached[1])
+    try:
+        movies, lifetime = _fetch_movies(), PROGRESS_SECONDS
+    except Exception as exc:
+        logger.warning("Could not read movies from Jellyfin: %s", _redact(str(exc)))
+        movies, lifetime = [], FAILED_PROGRESS_SECONDS
+    with _cache_lock:
+        _movies_cache.clear()
+        _movies_cache[key] = (now + lifetime, movies)
+    return list(movies)
+
+
 def forget_cache():
-    """Drop the cached user id and progress, e.g. after the settings changed."""
+    """Drop the cached user id, progress and movies, e.g. after the settings changed."""
     with _cache_lock:
         _user_ids.clear()
         _progress_cache.clear()
+        _movies_cache.clear()
 
 
 # ---------------------------------------------------------------------------

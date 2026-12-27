@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from aniworld.web import db, missing, recommendations
+from aniworld.web.settings_store import site_env_key
 
 BASE = "https://aniworld.to/anime/stream"
 OWNED = f"{BASE}/example"
@@ -27,6 +28,13 @@ STO_SOON = f"{STO}/sto-soon"
 MOVIE = "https://megakino34.com/films/1-new-movie.html"
 MOVIE_SERIAL = "https://megakino34.com/serials/2-some-show-1-staffel.html"
 MOVIE_OWNED = "https://filmpalast.to/stream/owned-movie-2025"
+MOVIE_SCIFI = "https://filmpalast.to/stream/space-film"
+MOVIE_SCIFI_CARD = {"url": MOVIE_SCIFI, "title": "Space Film", "poster_url": "s.jpg"}
+# The same film on two sites, kept once
+MOVIE_DUPLICATE_CARD = {
+    "url": "https://filmpalast.to/stream/twice",
+    "title": "Twice (2024)",
+}
 THIS_YEAR = datetime.now().year
 
 
@@ -213,6 +221,27 @@ def site(monkeypatch):
         fetch_filmo_movies=listed("filmo", []),
         fetch_kinox_movies=listed("kinox", []),
         fetch_moflix_movies=listed("moflix", []),
+        fetch_filmpalast_genres=listed(
+            "filmpalast genres",
+            [
+                {"name": "Sci-Fi", "slug": "Sci-Fi"},
+                {"name": "Komödie", "slug": "Komödie"},
+            ],
+        ),
+        query_filmpalast=lambda genre=None, limit=None: (
+            served.lists.append(("filmpalast genre", genre))
+            or {"Sci-Fi": [MOVIE_SCIFI_CARD, MOVIE_DUPLICATE_CARD]}.get(genre, [])
+        ),
+        fetch_kinox_genres=listed(
+            "kinox genres", [{"name": "Science Fiction", "slug": "Sci-Fi"}]
+        ),
+        query_kinox=lambda genre=None, limit=None: (
+            served.lists.append(("kinox genre", genre)) or [MOVIE_DUPLICATE_CARD]
+        ),
+        fetch_filmo_genres=listed("filmo genres", []),
+        query_filmo=lambda genre=None, limit=None: [],
+        fetch_megakino_genres=listed("megakino genres", []),
+        query_megakino=lambda genre=None, limit=None: [],
     )
     monkeypatch.setattr(missing, "resolve_provider", resolve)
     monkeypatch.setattr(recommendations, "resolve_provider", resolve)
@@ -227,6 +256,7 @@ def inline_scan(monkeypatch):
     monkeypatch.setattr(recommendations, "start_scan_thread", recommendations.run_scan)
     monkeypatch.setattr(missing, "REQUEST_PAUSE", 0)
     monkeypatch.setattr(missing, "REQUEST_PAUSE_WHILE_DOWNLOADING", 0)
+    monkeypatch.setattr(recommendations, "MOVIE_REQUEST_PAUSE", 0)
     yield
     recommendations.reset()
     missing.reset()
@@ -561,8 +591,11 @@ def test_movies_list_new_ones_that_are_not_on_disk(library, site):
     (library / "Owned Movie.mkv").write_bytes(b"x")
     recommendations.request_scan()
     movies = recommendations.overview()["movies"]
-    assert [movie["title"] for movie in movies] == ["New Movie"]
-    assert movies[0]["site"] == "megakino"
+    assert [movie["title"] for movie in movies["new"]] == ["New Movie"]
+    assert movies["new"][0]["site"] == "megakino"
+    # Without Jellyfin there is no movie taste and no genre page is read
+    assert movies["for_you"] == [] and movies["taste"] == []
+    assert not [e for e in site.lists if e[0] in ("filmpalast genre", "kinox genre")]
 
 
 def test_a_movie_can_be_dismissed(client, enabled, library, site):
@@ -572,7 +605,7 @@ def test_a_movie_can_be_dismissed(client, enabled, library, site):
         == 200
     )
     movies = client.get("/api/recommendations").get_json()["movies"]
-    assert MOVIE not in [movie["url"] for movie in movies]
+    assert MOVIE not in [movie["url"] for movie in movies["new"]]
 
 
 def test_s_to_series_go_where_most_s_to_series_are(sto_library, site, tmp_path):
@@ -783,5 +816,87 @@ def test_posters_go_through_the_image_proxy(library, site):
     db.save_recommendation_meta(FRESH, time.time(), data)
     fresh = _anime(recommendations.overview())["new"][0]
     assert fresh["poster"].startswith("/api/proxy-image?url=https%3A%2F%2Faniworld.to")
-    movie = recommendations.overview()["movies"][0]
+    movie = recommendations.overview()["movies"]["new"][0]
     assert movie["poster"].startswith("/api/proxy-image?url=")
+
+
+# ---------------------------------------------------------------------------
+# Movies ranked by the movie library in Jellyfin
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def jellyfin_movies(monkeypatch):
+    from aniworld.web import jellyfin
+
+    movies = [
+        {"title": "Alien", "genres": ["Science Fiction", "Horror"], "watched": 1.0},
+        {
+            "title": "Interstellar",
+            "genres": ["Science Fiction", "Drama"],
+            "watched": 1.0,
+        },
+        {"title": "Some Comedy", "genres": ["Komödie"], "watched": 0.0},
+    ]
+    monkeypatch.setattr(jellyfin, "library_movies", lambda: movies)
+    return movies
+
+
+def test_movie_genres_from_both_languages_get_one_name():
+    assert recommendations.movie_genre("Science Fiction") == "Sci-Fi"
+    assert recommendations.movie_genre("sci-fi") == "Sci-Fi"
+    assert recommendations.movie_genre("Komödie") == "Komödie"
+    assert recommendations.movie_genre("Comedy") == "Komödie"
+    assert recommendations.movie_genre("Kriegsfilm") == "Krieg"
+    assert recommendations.movie_genre("Englisch") is None
+
+
+def test_the_movie_taste_follows_what_was_watched(jellyfin_movies):
+    weights, metas = recommendations.movie_taste()
+    assert max(weights, key=weights.get) == "Sci-Fi"
+    assert weights["Komödie"] < weights["Horror"]
+    assert [meta["title"] for meta in metas] == ["Alien", "Interstellar", "Some Comedy"]
+
+
+def test_movies_from_the_genre_pages_of_the_movie_taste(
+    library, site, jellyfin_movies, monkeypatch
+):
+    monkeypatch.setenv(site_env_key("kinox"), "1")
+    recommendations.request_scan()
+    movies = recommendations.overview()["movies"]
+    assert [movie["title"] for movie in movies["for_you"]] == [
+        "Space Film",
+        "Twice (2024)",
+    ]
+    space = movies["for_you"][0]
+    assert space["genres"] == ["Sci-Fi"]
+    assert space["why"]["genres"] == ["Sci-Fi"]
+    assert space["poster"].startswith("/api/proxy-image?url=")
+    assert movies["taste"][0]["genre"] == "Sci-Fi"
+    assert movies["library"] == 3
+    # Only the genres the site lists are read, the strongest first
+    assert ("filmpalast genre", "Sci-Fi") in site.lists
+    assert ("kinox genre", "Sci-Fi") in site.lists
+
+
+def test_a_film_on_several_sites_is_kept_once(library, site, jellyfin_movies):
+    recommendations.request_scan()
+    stored = db.get_recommendation_state(recommendations.STATE_MOVIES)
+    assert [movie["title"] for movie in stored].count("Twice (2024)") == 1
+    twice = next(movie for movie in stored if movie["title"] == "Twice (2024)")
+    assert twice["site"] == "filmpalast"
+
+
+def test_movies_kept_before_genres_were_read_still_show_as_new(library, site):
+    db.set_recommendation_state(
+        recommendations.STATE_MOVIES,
+        [
+            {
+                "url": MOVIE,
+                "title": "Old Entry",
+                "poster": "",
+                "site": "megakino",
+                "site_label": "MegaKino",
+            }
+        ],
+    )
+    movies = recommendations.overview()["movies"]
+    assert [movie["title"] for movie in movies["new"]] == ["Old Entry"]

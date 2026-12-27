@@ -124,6 +124,46 @@ MOVIE_SHELVES = (
     ("kinox", "fetch_kinox_movies"),
     ("moflix", "fetch_moflix_movies"),
 )
+# Movie sites whose genre pages are read for the strongest genres of the
+# movie library: (site key, genre list, genre page)
+MOVIE_GENRE_SITES = (
+    ("filmpalast", "fetch_filmpalast_genres", "query_filmpalast"),
+    ("kinox", "fetch_kinox_genres", "query_kinox"),
+    ("filmo", "fetch_filmo_genres", "query_filmo"),
+    ("megakino", "fetch_megakino_genres", "query_megakino"),
+)
+MOVIE_REQUEST_PAUSE = 1.5
+# The sites and Jellyfin name genres in German or English; one name each
+MOVIE_GENRES = {
+    "Action": ("action",),
+    "Abenteuer": ("abenteuer", "adventure"),
+    "Animation": ("animation", "zeichentrick", "trickfilm", "anime", "multfilm"),
+    "Biografie": ("biografie", "biographie", "biography"),
+    "Dokumentation": (
+        "dokumentation",
+        "dokumentationen",
+        "dokumentarfilm",
+        "documentary",
+    ),
+    "Drama": ("drama",),
+    "Familie": ("familie", "family"),
+    "Fantasy": ("fantasy",),
+    "Historie": ("historie", "geschichte", "history"),
+    "Horror": ("horror",),
+    "Komödie": ("komoedie", "comedy"),
+    "Krieg": ("krieg", "kriegsfilm", "war"),
+    "Krimi": ("krimi", "crime"),
+    "Musik": ("musik", "music", "musical"),
+    "Mystery": ("mystery",),
+    "Romantik": ("romantik", "romance", "liebesfilm"),
+    "Sci-Fi": ("sci-fi", "science fiction", "science-fiction", "scifi"),
+    "Sport": ("sport",),
+    "Thriller": ("thriller",),
+    "Western": ("western",),
+}
+_MOVIE_GENRE_BY_ALIAS = {
+    alias: genre for genre, aliases in MOVIE_GENRES.items() for alias in aliases
+}
 
 
 def active_sites():
@@ -468,16 +508,75 @@ def _site_section(site, linked, metas, candidates, hidden, owned, queued):
     }
 
 
+def movie_genre(name):
+    """The one name of a movie genre, None for labels that are no genre."""
+    folded = str(name or "").strip().casefold()
+    for umlaut, plain in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        folded = folded.replace(umlaut, plain)
+    return _MOVIE_GENRE_BY_ALIAS.get(folded)
+
+
+def movie_taste():
+    """({genre: weight}, library movie metas) from the movies in Jellyfin.
+
+    Movies count by how much of them was watched, like series. Without
+    Jellyfin there is no movie taste and both are empty.
+    """
+    from . import jellyfin
+
+    movies = jellyfin.library_movies()
+    metas = [
+        {
+            "title": movie["title"],
+            "genres": sorted({g for g in map(movie_genre, movie["genres"]) if g}),
+        }
+        for movie in movies
+    ]
+    watched = {
+        movie["title"]: UNWATCHED_WEIGHT + (1 - UNWATCHED_WEIGHT) * movie["watched"]
+        for movie in movies
+    }
+    return taste(metas, watched), metas
+
+
+def _movie_entry(movie, weights, library_metas):
+    genres = movie.get("genres") or []
+    return {
+        **movie,
+        "poster": media.proxy_image(movie.get("poster")),
+        "genres": genres,
+        "score": score(genres, weights) if weights else 0,
+        "why": reasons(genres, weights, library_metas),
+    }
+
+
 def _movie_section(owned, dismissed):
-    movies = []
+    weights, library_metas = movie_taste()
+    new, for_you = [], []
     for movie in db.get_recommendation_state(STATE_MOVIES) or ():
         if not site_enabled(movie["site"]) or movie["url"] in dismissed:
             continue
         title = movie["title"]
         if title in owned or YEAR_SUFFIX.sub("", title) in owned:
             continue
-        movies.append({**movie, "poster": media.proxy_image(movie.get("poster"))})
-    return movies
+        entry = _movie_entry(movie, weights, library_metas)
+        # Movies stored before genres were read carry no sources: they were new
+        if "new" in movie.get("sources", ["new"]):
+            new.append(entry)
+        elif entry["score"] >= MIN_SCORE:
+            for_you.append(entry)
+    if weights:
+        new.sort(key=lambda entry: -entry["score"])
+    for_you.sort(key=lambda entry: -entry["score"])
+    return {
+        "new": new,
+        "for_you": for_you[:MAX_FOR_YOU],
+        "taste": [
+            {"genre": genre, "share": round(share * 100)}
+            for genre, share in sorted(weights.items(), key=lambda item: -item[1])[:8]
+        ],
+        "library": len(library_metas),
+    }
 
 
 def overview():
@@ -687,10 +786,60 @@ def find_candidates(site, weights):
     return dict(list(found.items())[:MAX_CANDIDATES])
 
 
-def find_movies():
-    """New movies from the shelves of the movie sites that are switched on."""
+def _movie_key(title):
+    return YEAR_SUFFIX.sub("", title).casefold()
+
+
+def _pause_movie_site():
+    time.sleep(MOVIE_REQUEST_PAUSE)
+
+
+def _add_movie(movies, site_key, card, source, genre=None):
+    url, title = card.get("url"), (card.get("title") or "").strip()
+    # MegaKino's showcase mixes in series seasons
+    if not url or not title or "/serials/" in url:
+        return
+    movie = movies.setdefault(
+        _movie_key(title),
+        {
+            "url": url,
+            "title": title,
+            "poster": card.get("poster_url") or "",
+            "site": site_key,
+            "site_label": media.SITE_LABELS.get(site_key, site_key),
+            "genres": [],
+            "sources": [],
+        },
+    )
+    if source not in movie["sources"]:
+        movie["sources"].append(source)
+    if genre and genre not in movie["genres"]:
+        movie["genres"].append(genre)
+
+
+def _genre_slugs(catalogue, site_key, list_name):
+    """{genre: the site's slug} for the genres the site lists."""
+    try:
+        listed = getattr(catalogue, list_name)() or ()
+    except Exception as exc:
+        logger.warning("Recommendations: %s genres not read: %s", site_key, exc)
+        return {}
+    slugs = {}
+    for item in listed:
+        genre = movie_genre(item.get("name")) or movie_genre(item.get("slug"))
+        if genre and genre not in slugs:
+            slugs[genre] = item["slug"]
+    return slugs
+
+
+def find_movies(weights=None):
+    """New movies from the shelves of the movie sites that are switched on,
+    and with a movie taste the genre pages of its strongest genres.
+
+    The same film on several sites is kept once, from the first site.
+    """
     catalogue = _catalogue()
-    movies, seen = [], set()
+    movies = {}
     for site_key, name in MOVIE_SHELVES:
         if not site_enabled(site_key):
             continue
@@ -700,21 +849,28 @@ def find_movies():
             logger.warning("Recommendations: %s movies not read: %s", site_key, exc)
             continue
         for card in cards:
-            url, title = card.get("url"), (card.get("title") or "").strip()
-            # MegaKino's showcase mixes in series seasons
-            if not url or not title or url in seen or "/serials/" in url:
+            _add_movie(movies, site_key, card, "new")
+
+    top = [g for g, _ in sorted((weights or {}).items(), key=lambda i: -i[1])]
+    top = top[:TOP_GENRES]
+    for site_key, list_name, page_name in MOVIE_GENRE_SITES:
+        if not top or not site_enabled(site_key):
+            continue
+        slugs = _genre_slugs(catalogue, site_key, list_name)
+        for genre in top:
+            if genre not in slugs:
                 continue
-            seen.add(url)
-            movies.append(
-                {
-                    "url": url,
-                    "title": title,
-                    "poster": card.get("poster_url") or "",
-                    "site": site_key,
-                    "site_label": media.SITE_LABELS.get(site_key, site_key),
-                }
-            )
-    return movies
+            _pause_movie_site()
+            try:
+                cards = getattr(catalogue, page_name)(genre=slugs[genre], limit=30)
+            except Exception as exc:
+                logger.warning(
+                    "Recommendations: %s genre %s not read: %s", site_key, genre, exc
+                )
+                continue
+            for card in cards or ():
+                _add_movie(movies, site_key, card, "genre", genre)
+    return list(movies.values())
 
 
 # ---------------------------------------------------------------------------
@@ -846,7 +1002,7 @@ def run_scan():
         for site in active_sites():
             read += _scan_site(site, linked[site.key], candidates)
         _set_phase("movies")
-        db.set_recommendation_state(STATE_MOVIES, find_movies())
+        db.set_recommendation_state(STATE_MOVIES, find_movies(movie_taste()[0]))
         db.set_recommendation_state(STATE_FINISHED_AT, time.time())
         logger.info(
             "Recommendations: %d series pages read in %.0f s",

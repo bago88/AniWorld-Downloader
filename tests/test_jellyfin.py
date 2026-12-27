@@ -576,3 +576,43 @@ def test_the_env_template_lists_every_key():
     ):
         assert key in keys
     assert keys["ANIWORLD_JELLYFIN"] == "0"
+
+
+# ---------------------------------------------------------------------------
+# Movies with their genres, for the movie recommendations
+# ---------------------------------------------------------------------------
+MOVIES = FakeResponse(
+    payload={
+        "Items": [
+            {
+                "Name": "Heat",
+                "Type": "Movie",
+                "Genres": ["Action", "Krimi"],
+                "UserData": {"Played": True},
+            },
+            {"Name": "Alien", "Type": "Movie", "Genres": ["Horror"], "UserData": {}},
+            {"Name": "", "Type": "Movie", "Genres": ["Drama"]},
+        ]
+    }
+)
+
+
+def test_library_movies_list_genres_and_what_was_watched(server, configured):
+    # The first matching prefix answers, so the longer one goes first
+    server.answers["/Users/u7/Items"] = MOVIES
+    server.answers["/Users"] = USERS
+    assert jellyfin.library_movies() == [
+        {"title": "Heat", "genres": ["Action", "Krimi"], "watched": 1.0},
+        {"title": "Alien", "genres": ["Horror"], "watched": 0.0},
+    ]
+    request = server[-1]
+    assert "IncludeItemTypes=Movie&" in request["url"]
+    assert "Fields=Path,Genres" in request["url"]
+    jellyfin.library_movies()
+    assert len([r for r in server if "/Items" in r["url"]]) == 1, "cached"
+
+
+def test_library_movies_are_empty_while_jellyfin_is_off(server, monkeypatch):
+    monkeypatch.delenv("ANIWORLD_JELLYFIN", raising=False)
+    assert jellyfin.library_movies() == []
+    assert len(server) == 0
