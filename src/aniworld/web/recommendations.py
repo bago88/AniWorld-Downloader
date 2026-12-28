@@ -549,6 +549,103 @@ def _movie_entry(movie, weights, library_metas):
     }
 
 
+# FilmPalast lists original versions as "Title *ENGLISH*" at ".../title-english"
+ENGLISH_TITLE = re.compile(r"\*\s*english\s*\*", re.IGNORECASE)
+ENGLISH_URL = re.compile(r"-english/?$", re.IGNORECASE)
+# Movie site addresses drop umlauts: "verruckt-nach-ihr" is "Verrückt nach ihr"
+_UMLAUTS = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"})
+
+
+def is_english_version(movie):
+    return bool(
+        ENGLISH_TITLE.search(movie["title"]) or ENGLISH_URL.search(movie["url"])
+    )
+
+
+def _movie_title_key(title):
+    return media.title_key(str(title).casefold().translate(_UMLAUTS))
+
+
+def _address_title(url):
+    """Filmo names its films in English but keeps the German title in the address."""
+    if "filmo." not in url:
+        return None
+    slug = url.rstrip("/").rsplit("/", 1)[-1]
+    return re.sub(r"-\d+$", "", slug).replace("-", " ")
+
+
+def _named_in_english(movie):
+    address = _address_title(movie["url"])
+    return bool(address) and _movie_title_key(address) != _movie_title_key(
+        movie["title"]
+    )
+
+
+def _movie_keys(movie):
+    """Keys that name the film. A title with a subtitle ("Forgotten Island - Die
+    vergessene Insel") also names it by each part, but only with the year, so
+    "Die Bestimmung - Divergent" and "- Insurgent" stay apart."""
+    titles = [movie["title"]]
+    address = _address_title(movie["url"])
+    if address:
+        titles.append(address)
+    keys = {_movie_title_key(title) for title in titles}
+    year = movie.get("year")
+    if year:
+        for title in titles:
+            keys.add((year, _movie_title_key(title)))
+            for part in media.SPACED_DASH.split(title):
+                keys.add((year, _movie_title_key(part)))
+    return {key for key in keys if key and key != (year, "")}
+
+
+def merge_duplicate_movies(movies):
+    """[[movie, ...]] the same film from several sites or under its English and
+    German title, the version to show first: German before *ENGLISH*, then a
+    German title before Filmo's English one."""
+    parent = list(range(len(movies)))
+
+    def root(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    owner = {}
+    for index, movie in enumerate(movies):
+        for key in _movie_keys(movie):
+            if key in owner:
+                parent[root(index)] = root(owner[key])
+            else:
+                owner[key] = index
+    groups = {}
+    for index, movie in enumerate(movies):
+        groups.setdefault(root(index), []).append((index, movie))
+
+    def first_shown(item):
+        index, movie = item
+        return is_english_version(movie), _named_in_english(movie), index
+
+    return [
+        [movie for _index, movie in sorted(group, key=first_shown)]
+        for group in groups.values()
+    ]
+
+
+def _merged_movie(versions):
+    movie = dict(versions[0])
+    movie["genres"] = sorted({g for v in versions for g in v.get("genres") or ()})
+    sources = [s for version in versions for s in version.get("sources", ["new"])]
+    movie["sources"] = list(dict.fromkeys(sources))
+    movie["year"] = next((v["year"] for v in versions if v.get("year")), None)
+    rated = next((v for v in versions if v.get("rating")), None)
+    if rated:
+        movie["rating"] = rated["rating"]
+        movie["rating_source"] = rated.get("rating_source")
+    movie["english"] = is_english_version(movie)
+    return movie
+
+
 def movie_rank(entry):
     """Genre match weighed by the rating: a good film beats an equal bad one."""
     rating = entry.get("rating") or UNKNOWN_RATING
@@ -559,12 +656,20 @@ def _movie_section(owned, dismissed):
     weights, library_metas = movie_taste()
     new, for_you = [], []
     low_rated = off_taste = 0
-    for movie in db.get_recommendation_state(STATE_MOVIES) or ():
-        if not site_enabled(movie["site"]) or movie["url"] in dismissed:
+    stored = [
+        movie
+        for movie in db.get_recommendation_state(STATE_MOVIES) or ()
+        if site_enabled(movie["site"])
+    ]
+    for versions in merge_duplicate_movies(stored):
+        if any(
+            version["url"] in dismissed
+            or version["title"] in owned
+            or YEAR_SUFFIX.sub("", version["title"]) in owned
+            for version in versions
+        ):
             continue
-        title = movie["title"]
-        if title in owned or YEAR_SUFFIX.sub("", title) in owned:
-            continue
+        movie = _merged_movie(versions)
         entry = _movie_entry(movie, weights, library_metas)
         if entry["rating"] is not None and entry["rating"] < MIN_RATING:
             low_rated += 1
@@ -855,7 +960,7 @@ def _rating(value):
 
 
 def read_movie_page(url):
-    """{genres, rating, rating_source} from a movie's page on its site.
+    """{genres, year, rating, rating_source} from a movie's page on its site.
 
     The rating is IMDb's where the page shows it, else Kinopoisk's (MegaKino).
     """
@@ -868,15 +973,22 @@ def read_movie_page(url):
     genres = sorted(
         {g for g in map(movie_genre, getattr(page, "genres", None) or ()) if g}
     )
+    found = {"genres": genres, "year": _year(getattr(page, "release_year", None))}
     for name, source in (("imdb_rating", "IMDb"), ("kinopoisk_rating", "Kinopoisk")):
         rating = _rating(getattr(page, name, None))
         if rating:
-            return {"genres": genres, "rating": rating, "rating_source": source}
-    return {"genres": genres, "rating": None, "rating_source": None}
+            return {**found, "rating": rating, "rating_source": source}
+    return {**found, "rating": None, "rating_source": None}
+
+
+def _year(value):
+    match = re.search(r"\b(19|20)\d{2}\b", str(value or ""))
+    return int(match.group()) if match else None
 
 
 def _movie_page_is_current(page, now):
-    if not page:
+    # Pages read before the year was kept are read again for it
+    if not page or ("year" not in page and not page.get("error")):
         return False
     max_age = ERROR_RETRY_AFTER if page.get("error") else MOVIE_PAGE_MAX_AGE
     return now - page["read_at"] < max_age
@@ -919,6 +1031,7 @@ def read_movie_pages(movies, skip=()):
         movie["genres"] = sorted(set(movie["genres"]) | set(page["genres"]))
         movie["rating"] = page["rating"]
         movie["rating_source"] = page["rating_source"]
+        movie["year"] = page.get("year")
     return len(due)
 
 

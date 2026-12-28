@@ -252,7 +252,8 @@ def site(monkeypatch):
     def read_movie_page(url):
         served.movies_read.append(url)
         page = served.movie_pages.get(url, {})
-        return {"genres": [], "rating": None, "rating_source": None, **page}
+        empty = {"genres": [], "year": None, "rating": None, "rating_source": None}
+        return {**empty, **page}
 
     monkeypatch.setattr(recommendations, "read_movie_page", read_movie_page)
     return served
@@ -999,7 +1000,9 @@ def test_the_page_names_genres_once_and_prefers_the_imdb_rating(monkeypatch):
     import aniworld.entry
 
     kinox_series = SimpleNamespace(
-        genres=["Science Fiction", "Englisch", "Action"], imdb_rating=6.2
+        genres=["Science Fiction", "Englisch", "Action"],
+        imdb_rating=6.2,
+        release_year="2026",
     )
     pages = {
         "kinox": SimpleNamespace(series=kinox_series),
@@ -1008,11 +1011,13 @@ def test_the_page_names_genres_once_and_prefers_the_imdb_rating(monkeypatch):
     monkeypatch.setattr(aniworld.entry, "model_for_url", pages.get)
     assert recommendations.read_movie_page("kinox") == {
         "genres": ["Action", "Sci-Fi"],
+        "year": 2026,
         "rating": 6.2,
         "rating_source": "IMDb",
     }
     assert recommendations.read_movie_page("megakino") == {
         "genres": ["Drama"],
+        "year": None,
         "rating": 6.4,
         "rating_source": "Kinopoisk",
     }
@@ -1061,3 +1066,158 @@ def test_movies_kept_before_their_pages_were_read_are_not_hidden(
     movies = recommendations.overview()["movies"]
     assert _movie_titles(movies, "new") == ["Old Entry"]
     assert movies["hidden"]["off_taste"] == 0
+
+
+# ---------------------------------------------------------------------------
+# One entry per film
+# ---------------------------------------------------------------------------
+def _movie(url, title, **extra):
+    return {"url": url, "title": title, "genres": [], "sources": ["new"], **extra}
+
+
+def _merged_titles(movies):
+    return sorted(
+        [version["title"] for version in group]
+        for group in recommendations.merge_duplicate_movies(movies)
+    )
+
+
+def test_filmo_names_a_film_in_english_and_in_its_address_in_german():
+    movies = [
+        _movie("https://filmo.to/movies/die-odyssee", "The Odyssey"),
+        _movie("https://moflix-stream.xyz/titles/1", "Die Odyssee"),
+        _movie("https://filmo.to/movies/vaiana-1", "Moana"),
+        _movie("https://moflix-stream.xyz/titles/2", "Vaiana"),
+        _movie("https://filmo.to/movies/verruckt-nach-ihr", "Crazy About Her"),
+        _movie("https://filmpalast.to/stream/verruckt-nach-ihr", "Verrückt nach ihr"),
+    ]
+    assert _merged_titles(movies) == [
+        ["Die Odyssee", "The Odyssey"],
+        ["Vaiana", "Moana"],
+        ["Verrückt nach ihr", "Crazy About Her"],
+    ]
+
+
+def test_the_german_version_is_shown_before_the_english_one():
+    movies = [
+        _movie(
+            "https://filmpalast.to/stream/avengers-doomsday-english",
+            "Avengers: Doomsday *ENGLISH*",
+            rating=6.8,
+        ),
+        _movie("https://filmo.to/movies/avengers-doomsday", "Avengers: Doomsday"),
+    ]
+    [group] = recommendations.merge_duplicate_movies(movies)
+    assert group[0]["title"] == "Avengers: Doomsday"
+
+
+def test_a_subtitle_names_the_film_only_with_the_same_year():
+    movies = [
+        _movie(
+            "https://filmo.to/movies/forgotten-island", "Forgotten Island", year=2026
+        ),
+        _movie(
+            "https://filmpalast.to/stream/forgotten-island-die-vergessene-insel",
+            "Forgotten Island - Die vergessene Insel",
+            year=2026,
+        ),
+        _movie(
+            "https://filmpalast.to/stream/divergent",
+            "Die Bestimmung - Divergent",
+            year=2014,
+        ),
+        _movie(
+            "https://filmpalast.to/stream/insurgent",
+            "Die Bestimmung - Insurgent",
+            year=2015,
+        ),
+    ]
+    assert _merged_titles(movies) == [
+        ["Die Bestimmung - Divergent"],
+        ["Die Bestimmung - Insurgent"],
+        ["Forgotten Island", "Forgotten Island - Die vergessene Insel"],
+    ]
+
+
+def test_duplicate_movies_show_once_and_english_only_ones_are_marked(
+    library, site, jellyfin_movies
+):
+    db.set_recommendation_state(
+        recommendations.STATE_MOVIES,
+        [
+            _movie(
+                "https://filmpalast.to/stream/godzilla-minus-zero-english",
+                "Godzilla Minus Zero *ENGLISH*",
+                site="filmpalast",
+                site_label="FilmPalast",
+                genres=["Sci-Fi"],
+                rating=8.1,
+            ),
+            _movie(
+                "https://filmpalast.to/stream/space-film-english",
+                "Space Film *ENGLISH*",
+                site="filmpalast",
+                site_label="FilmPalast",
+                genres=["Sci-Fi"],
+                rating=7.0,
+            ),
+            _movie(
+                MOVIE_SCIFI,
+                "Space Film",
+                site="filmpalast",
+                site_label="FilmPalast",
+                genres=["Sci-Fi", "Horror"],
+                rating=7.2,
+            ),
+        ],
+    )
+    movies = recommendations.overview()["movies"]
+    shown = {movie["title"]: movie["english"] for movie in movies["new"]}
+    assert shown == {"Godzilla Minus Zero *ENGLISH*": True, "Space Film": False}
+
+
+def test_a_dismissed_version_hides_the_film(library, site):
+    db.set_recommendation_state(
+        recommendations.STATE_MOVIES,
+        [
+            _movie(TWICE, "Twice", site="filmpalast", site_label="FilmPalast"),
+            _movie(
+                "https://filmo.to/movies/twice",
+                "Twice",
+                site="filmo",
+                site_label="Filmo",
+            ),
+        ],
+    )
+    recommendations.dismiss(TWICE)
+    assert recommendations.overview()["movies"]["new"] == []
+
+
+def test_a_merged_film_keeps_the_rating_of_another_version(library, site):
+    db.set_recommendation_state(
+        recommendations.STATE_MOVIES,
+        [
+            _movie(
+                "https://filmo.to/movies/geklaute-weihnachten",
+                "The Man with the Bag",
+                site="filmo",
+                site_label="Filmo",
+                rating=5.6,
+                rating_source="IMDb",
+                year=2026,
+            ),
+            _movie(
+                "https://filmpalast.to/stream/geklaute-weihnachten",
+                "Geklaute Weihnachten",
+                site="filmpalast",
+                site_label="FilmPalast",
+                rating=None,
+            ),
+        ],
+    )
+    [movie] = recommendations.overview()["movies"]["new"]
+    assert (movie["title"], movie["rating"], movie["year"]) == (
+        "Geklaute Weihnachten",
+        5.6,
+        2026,
+    )

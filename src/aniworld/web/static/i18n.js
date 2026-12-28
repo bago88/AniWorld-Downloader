@@ -473,6 +473,7 @@
       "rec.phase_movie_pages": "Lese Genres und Bewertung der Filme",
       "rec.rating_hint": "{source}-Bewertung",
       "rec.hidden_low_rated": "{n} Filme mit einer Bewertung unter {min} ausgeblendet.",
+      "rec.hidden_english": "{n} Filme nur auf Englisch ausgeblendet („Nur Deutsch“).",
       "rec.hidden_off_taste": "{n} Filme passen nicht zu deinen Genres und sind ausgeblendet.",
       "rec.watch": "Vormerken",
       "lang.german_only": "Nur Deutsch (Sub oder Dub)",

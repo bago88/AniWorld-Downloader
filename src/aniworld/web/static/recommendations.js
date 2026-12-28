@@ -137,7 +137,7 @@
             <div class="rec-title" title="${esc(movie.title)}">${esc(movie.title)}</div>
             ${score}
           </div>
-          <div class="library-sub">${esc(movie.site_label)} ${rating}</div>
+          <div class="library-sub">${esc(movie.site_label)}${movie.year ? ` · ${movie.year}` : ""} ${rating}</div>
           <div class="rec-genres">${(movie.genres || []).map((genre) => `<span class="rec-genre">${esc(genre)}</span>`).join("")}</div>
           ${movie.why ? why(movie) : ""}
           <div class="missing-actions">
@@ -190,20 +190,26 @@
       </section>`;
   }
 
-  function hiddenMovies(movies) {
+  function hiddenMovies(movies, english) {
     const hidden = movies.hidden || {};
     const notes = [];
+    if (english) notes.push(t("rec.hidden_english", "{n} English-only movies are hidden.", { n: english }));
     if (hidden.off_taste) notes.push(t("rec.hidden_off_taste", "{n} movies outside your genres are hidden.", { n: hidden.off_taste }));
     if (hidden.low_rated)
       notes.push(t("rec.hidden_low_rated", "{n} movies rated below {min} are hidden.", { n: hidden.low_rated, min: movies.min_rating }));
     return notes.length ? `<p class="hint">${esc(notes.join(" "))}</p>` : "";
   }
 
+  const inGerman = (movie) => !(movie.english && germanOnly());
+
   function renderMovies(movies, running) {
-    const count = movies.new.length + movies.for_you.length;
+    const fresh = movies.new.filter(inGerman);
+    const forYou = movies.for_you.filter(inGerman);
+    const count = fresh.length + forYou.length;
+    const english = movies.new.length + movies.for_you.length - count;
     const body =
-      group(t("rec.section_new", "New"), movies.new, renderMovie) +
-      group(t("rec.section_for_you", "For you"), movies.for_you, renderMovie);
+      group(t("rec.section_new", "New"), fresh, renderMovie) +
+      group(t("rec.section_for_you", "For you"), forYou, renderMovie);
     const hint = movies.library
       ? t("rec.movies_library", "Ranked by the genres of your {n} movies in Jellyfin.", { n: movies.library })
       : t("rec.movies_no_taste", "Connect Jellyfin in the settings to rank movies by the genres of your movies.");
@@ -217,7 +223,7 @@
             ? t("rec.waiting", "Nothing found so far, still looking.")
             : t("rec.no_movies", "No new movies that are not in your library.")
         )}
-        ${hiddenMovies(movies)}
+        ${hiddenMovies(movies, english)}
       </section>`;
   }
 
