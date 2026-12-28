@@ -569,7 +569,8 @@ def _movie_section(owned, dismissed):
         if entry["rating"] is not None and entry["rating"] < MIN_RATING:
             low_rated += 1
             continue
-        if weights and entry["score"] < MIN_SCORE:
+        # A movie whose page was not read yet has too few genres to judge
+        if weights and "rating" in movie and entry["score"] < MIN_SCORE:
             off_taste += 1
             continue
         # Movies stored before genres were read carry no sources: they were new

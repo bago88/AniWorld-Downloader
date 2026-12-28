@@ -1039,3 +1039,25 @@ def test_megakino_shows_the_kinopoisk_rating_with_a_dot():
     series._MegaKinoEpisode__html = html
     series._MegaKinoEpisode__kinopoisk_rating = None
     assert series.kinopoisk_rating == "6.4"
+
+
+def test_movies_kept_before_their_pages_were_read_are_not_hidden(
+    library, site, jellyfin_movies
+):
+    db.set_recommendation_state(
+        recommendations.STATE_MOVIES,
+        [
+            {
+                "url": MOVIE,
+                "title": "Old Entry",
+                "poster": "",
+                "site": "megakino",
+                "site_label": "MegaKino",
+                "genres": [],
+                "sources": ["new"],
+            }
+        ],
+    )
+    movies = recommendations.overview()["movies"]
+    assert _movie_titles(movies, "new") == ["Old Entry"]
+    assert movies["hidden"]["off_taste"] == 0
