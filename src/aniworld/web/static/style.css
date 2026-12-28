@@ -3490,10 +3490,34 @@ body[data-modal="open"] .download-widget {
 }
 
 /* ===== Quality ===== */
+.quality-series + .quality-series {
+  margin-top: 10px;
+}
+
+.quality-head {
+  cursor: pointer;
+  user-select: none;
+}
+
+.quality-arrow {
+  display: inline-block;
+  font-size: 0.7rem;
+  margin-right: 4px;
+  transition: transform 0.15s ease;
+}
+
+.quality-series.open .quality-arrow {
+  transform: rotate(90deg);
+}
+
+.quality-series:not(.open) .quality-files,
+.quality-series:not(.open) > .missing-actions {
+  display: none;
+}
+
 .quality-files {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
 .quality-file {
@@ -3502,6 +3526,8 @@ body[data-modal="open"] .download-widget {
   align-items: center;
   gap: 6px 10px;
   font-size: 0.85rem;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-soft);
 }
 
 .quality-file-name {

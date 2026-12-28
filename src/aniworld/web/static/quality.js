@@ -16,6 +16,8 @@
   const RELOAD_MS = 10000;
 
   let series = [];
+  // Folders start folded; the ones opened stay open across reloads
+  const openIds = new Set();
   let pollTimer = null;
   let lastReload = 0;
 
@@ -88,11 +90,12 @@
     const unlinked = entry.section !== "movies" && !entry.series_url
       ? ` · ${esc(t("quality.unlinked", "not linked to a series"))}`
       : "";
+    const open = openIds.has(entry.id);
     return `
-      <div class="library-node missing-series" data-id="${esc(entry.id)}">
-        <div class="missing-head">
+      <div class="library-node missing-series quality-series${open ? " open" : ""}" data-id="${esc(entry.id)}">
+        <div class="missing-head quality-head" role="button" tabindex="0" aria-expanded="${open}">
           <div>
-            <div class="library-name">${esc(entry.folder)}</div>
+            <div class="library-name"><span class="quality-arrow">&#9654;</span> ${esc(entry.folder)}</div>
             <div class="library-sub">${esc(entry.location)}${unlinked}</div>
           </div>
           <div class="missing-count">${esc(t("quality.count", "{n} files", { n: entry.files.length }))}</div>
@@ -238,7 +241,29 @@
     if (window.refreshQueue) window.refreshQueue();
   }
 
+  function toggle(head) {
+    const node = head.closest(".quality-series");
+    const open = !node.classList.contains("open");
+    node.classList.toggle("open", open);
+    head.setAttribute("aria-expanded", String(open));
+    if (open) openIds.add(node.dataset.id);
+    else openIds.delete(node.dataset.id);
+  }
+
+  list.addEventListener("keydown", (event) => {
+    const head = event.target.closest(".quality-head");
+    if (head && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      toggle(head);
+    }
+  });
+
   list.addEventListener("click", (event) => {
+    const head = event.target.closest(".quality-head");
+    if (head) {
+      toggle(head);
+      return;
+    }
     const node = event.target.closest(".missing-series");
     const action = event.target.closest("[data-action]");
     if (!node || !action) return;

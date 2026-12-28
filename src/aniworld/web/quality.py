@@ -31,7 +31,7 @@ from ..models.common.numbering import episode_numbers_in_name
 from ..providers import resolve_provider
 from . import db, library, missing, paths
 from .media import is_partial_download
-from .settings_store import default_language, quality_min_height
+from .settings_store import anime_language, default_language, quality_min_height
 
 logger = get_logger(__name__)
 
@@ -354,14 +354,36 @@ def _tagged_url(path):
     return episode_url_from_file(path)
 
 
-def _language_of(copy, path, link_language):
+# Release names say it when the file carries no language tag:
+# "Detroit.Metal.City.S01E01.German.Subbed.AAC..." or "Show S01E01 Ger Sub"
+_NAMED_LANGUAGES = (
+    ("German Sub", re.compile(r"(?<![a-z])(german|ger|de)([ ._-](eng|english))?[ ._-]?sub(bed|s)?(?![a-z])", re.I)),
+    ("English Sub", re.compile(r"(?<![a-z])(english|eng|en)[ ._-]?sub(bed|s)?(?![a-z])", re.I)),
+    ("German Dub", re.compile(r"(?<![a-z])(german|ger)([ ._-]?(dub(bed)?|dl))?(?![a-z])", re.I)),
+)
+
+
+def language_in_name(name):
+    """The language a release name states, None when it states none."""
+    for label, pattern in _NAMED_LANGUAGES:
+        if pattern.search(name):
+            return label
+    return None
+
+
+def _language_of(copy, path, link_language, url=""):
     from .autosync import _preferred, languages_from_probe
 
     folder_language = missing.LANGUAGE_BY_FOLDER.get(copy.lang_folder)
     if folder_language:
         return folder_language
     found = languages_from_probe(path)
-    return _preferred(found) if found else link_language or default_language()
+    if found:
+        return _preferred(found)
+    named = language_in_name(Path(path).name)
+    if named or link_language:
+        return named or link_language
+    return anime_language() if "aniworld" in url else default_language()
 
 
 def episode_target(copy, path):
@@ -383,7 +405,7 @@ def episode_target(copy, path):
             else f"staffel-{season}/episode-{episode}"
         )
         url = f"{link[0]}/{part}"
-    return url, _language_of(copy, path, link[1] if link else None)
+    return url, _language_of(copy, path, link[1] if link else None, url)
 
 
 def best_playlist_height(text):
