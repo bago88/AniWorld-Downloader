@@ -471,6 +471,14 @@ def _announced_episodes(episode_urls, have, *, ambiguous_urls=None):
     return missing
 
 
+def _holds_announced(candidate):
+    """Whether the folder already has every episode the feed announced."""
+    announced = {_numbers(url) for url in candidate.get("new_episodes_with_langs", {})}
+    if not announced or None in announced:
+        return False
+    return announced <= set(episode_files_in_folder(candidate["folder"]))
+
+
 def _handle(candidate, provider_name):
     """Resolve one copy into a queue entry. Returns a report row.
 
@@ -504,6 +512,16 @@ def _handle(candidate, provider_name):
         }
 
     usable = have_languages & candidate["new_languages"]
+    if not usable and _holds_announced(candidate):
+        # A dub catching up with episodes already here in a sub: nothing is missing
+        return {
+            **report,
+            "status": "up-to-date",
+            "language": _preferred(have_languages),
+            "reason": "The new episodes are already here; the site only added them in {new}.".format(
+                new=", ".join(sorted(candidate["new_languages"])) or "another language",
+            ),
+        }
     if not usable:
         return {
             **report,

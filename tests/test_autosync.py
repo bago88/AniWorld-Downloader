@@ -340,6 +340,41 @@ def test_a_new_episode_in_the_wrong_language_is_skipped(downloads):
     assert "only out in English Dub" in row["reason"]
 
 
+def test_a_dub_of_episodes_already_here_in_a_sub_is_up_to_date(downloads):
+    """The feed announces a dub catching up; the sub copy holds those episodes."""
+    folder = downloads / "german-sub" / "Naruto"
+    (folder / "Season 02").mkdir(parents=True)
+    (folder / "Season 02" / "Naruto S02E012.mkv").write_bytes(b"x")
+    row = autosync._handle(
+        candidate(
+            folder,
+            {"German Dub"},
+            lang_folder="german-sub",
+            new_urls=["https://aniworld.to/anime/stream/naruto/staffel-2/episode-12"],
+        ),
+        "VOE",
+    )
+    assert row["status"] == "up-to-date"
+    assert "only added them in German Dub" in row["reason"]
+
+
+def test_a_new_episode_only_out_in_another_language_is_still_skipped(downloads):
+    folder = downloads / "german-sub" / "Naruto"
+    (folder / "Season 02").mkdir(parents=True)
+    (folder / "Season 02" / "Naruto S02E011.mkv").write_bytes(b"x")
+    row = autosync._handle(
+        candidate(
+            folder,
+            {"German Dub"},
+            lang_folder="german-sub",
+            new_urls=["https://aniworld.to/anime/stream/naruto/staffel-2/episode-12"],
+        ),
+        "VOE",
+    )
+    assert row["status"] == "skipped"
+    assert "only out in German Dub" in row["reason"]
+
+
 def test_a_series_with_nothing_missing_is_up_to_date(monkeypatch, downloads):
     folder = downloads / "german-dub" / "Naruto"
     folder.mkdir(parents=True)
