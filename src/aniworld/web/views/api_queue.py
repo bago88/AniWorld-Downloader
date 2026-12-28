@@ -55,6 +55,29 @@ def _plain_label(value):
     )
 
 
+# Provider names whose site key on the home page differs from the name
+_SITE_KEYS = {"SerienStream": "sto", "HanimeTV": "htv"}
+
+
+def default_path_id(url):
+    """The download folder set as default for the URL's site, as the home page picks it.
+
+    A caller that names no folder would otherwise land in the default download
+    path, which on a container is not the library.
+    """
+    from ...providers import resolve_provider
+
+    try:
+        name = resolve_provider(str(url)).name
+    except ValueError:
+        return None
+    site = _SITE_KEYS.get(name, name.lower())
+    for path in db.get_custom_paths():
+        if site in (path.get("default_sites") or "").split(","):
+            return path["id"]
+    return None
+
+
 def start_download():
     data = request.get_json(silent=True) or {}
     episodes = data.get("episodes") or []
@@ -85,7 +108,10 @@ def start_download():
         language=language,
         provider=provider,
         username=current_username(),
-        custom_path_id=data.get("custom_path_id"),
+        custom_path_id=(
+            data["custom_path_id"] if "custom_path_id" in data
+            else default_path_id(data.get("series_url") or episodes[0])
+        ),
         reject_duplicate=True,
     )
     if queue_id is None:

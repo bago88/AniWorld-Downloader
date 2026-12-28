@@ -629,3 +629,40 @@ def test_the_captcha_viewer_moved_onto_the_queue_page(client):
     """It is only reachable from a queue row, so it should not be everywhere."""
     assert 'id="captchaScreenshot"' in client.get("/queue").get_data(as_text=True)
     assert 'id="captchaScreenshot"' not in client.get("/").get_data(as_text=True)
+
+
+def _queue(client, **extra):
+    body = {
+        "title": "Film",
+        "series_url": "https://filmpalast.to/stream/some-film",
+        "episodes": ["https://filmpalast.to/stream/some-film"],
+        "language": "German Dub",
+        "provider": "VOE",
+        **extra,
+    }
+    return client.post("/api/download", json=body).get_json()["queue_id"]
+
+
+def test_a_download_without_a_folder_goes_to_the_sites_default_folder(client):
+    db.add_custom_path("Filme", "/filme-library", default_sites="filmo,filmpalast")
+    db.add_custom_path("Anime", "/anime-library", default_sites="aniworld")
+    films = next(p["id"] for p in db.get_custom_paths() if p["name"] == "Filme")
+    queue_id = _queue(client)
+    assert db.get_queue_item(queue_id)["custom_path_id"] == films
+
+
+def test_a_download_naming_no_folder_on_purpose_keeps_the_default_path(client):
+    db.add_custom_path("Filme", "/filme-library", default_sites="filmpalast")
+    queue_id = _queue(client, custom_path_id=None)
+    assert db.get_queue_item(queue_id)["custom_path_id"] is None
+
+
+def test_serienstream_uses_the_sto_folder(client):
+    db.add_custom_path("Serien", "/serien-library", default_sites="sto")
+    serien = db.get_custom_paths()[0]["id"]
+    queue_id = _queue(
+        client,
+        series_url="https://s.to/serie/breaking-bad",
+        episodes=["https://s.to/serie/breaking-bad/staffel-1/episode-1"],
+    )
+    assert db.get_queue_item(queue_id)["custom_path_id"] == serien
