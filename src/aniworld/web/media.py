@@ -251,13 +251,15 @@ def title_key(value):
 
     "Star Wars: Episode VIII - Die letzten Jedi" and "Star Wars Die letzten
     Jedi" give one key, as do "Star Wars: Rogue One" and "Rogue One A Star Wars
-    Story". Numbers and every other word still count, so "Batman" is not "The
-    Batman" and "Fast & Furious" is not part 7.
+    Story". A part number in front of a subtitle goes too, "Jurassic World 2:
+    Das gefallene Königreich" is the film without it. Every other number and
+    word still counts, so "Batman" is not "The Batman" and "Fast & Furious" is
+    not part 7.
     """
     text = _TRAILING_DECORATION.sub("", str(value).translate(_SMART_QUOTES))
     text = SITE_TAG.sub("", text).lower().replace("&", " and ")
-    words = re.findall(r"[^\W_]+", text)
-    words = [str(_ROMAN.get(word, word)) for word in words]
+    written = re.findall(r"[^\W_]+", text)
+    words = [str(_ROMAN.get(word, word)) for word in written]
     kept = []
     skip = False
     for index, word in enumerate(words):
@@ -266,6 +268,9 @@ def title_key(value):
             continue
         if word == "episode" and index + 1 < len(words) and words[index + 1].isdigit():
             skip = True
+            continue
+        # Only digits as written: "Creed III: Rocky's Legacy" is not "Creed - Rocky's Legacy"
+        if 0 < index < len(words) - 1 and len(written[index]) <= 2 and written[index].isdigit():
             continue
         if word not in _FILLER_WORDS:
             kept.append(word)

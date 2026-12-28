@@ -318,15 +318,17 @@
       .replace(/\*[^*]*\*/g, "")
       .toLowerCase()
       .replace(/&/g, " and ");
-    const words = (text.match(/[\p{L}\p{N}]+/gu) || []).map((word) =>
-      word in ROMAN ? String(ROMAN[word]) : word
-    );
+    const written = text.match(/[\p{L}\p{N}]+/gu) || [];
+    const words = written.map((word) => (word in ROMAN ? String(ROMAN[word]) : word));
     const kept = [];
     for (let index = 0; index < words.length; index++) {
       if (words[index] === "episode" && /^\d+$/.test(words[index + 1] || "")) {
         index++;
         continue;
       }
+      // a part number in front of a subtitle: "Jurassic World 2: Das gefallene Königreich"
+      // (digits as written only: "Creed III: Rocky's Legacy" is not "Creed - Rocky's Legacy")
+      if (index > 0 && index < words.length - 1 && /^\d{1,2}$/.test(written[index])) continue;
       if (!FILLER_WORDS.has(words[index])) kept.push(words[index]);
     }
     return kept.sort().join(" ");

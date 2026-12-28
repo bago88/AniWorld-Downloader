@@ -492,6 +492,8 @@ def test_a_download_skips_a_special_kept_under_another_number(tmp_path):
         ("Star Wars: Episode 9 - Der Aufstieg Skywalkers", "Star Wars Der Aufstieg Skywalkers (2019)"),
         ("Star Wars: Rogue One", "Rogue One A Star Wars Story (2016) [imdbid-tt3748528]"),
         ("Star Wars: Episode III - Die Rache der Sith", "Star Wars Episode III - Die Rache der Sith (2005)"),
+        ("Jurassic World 2: Das gefallene Königreich", "Jurassic World - Das gefallene Königreich (2018)"),
+        ("Minions 2 - Auf der Suche nach dem Mini-Boss", "Minions - Auf der Suche nach dem Mini-Boss"),
     ],
 )
 def test_the_same_words_in_another_order_are_the_same_title(site, owned):
@@ -506,6 +508,10 @@ def test_the_same_words_in_another_order_are_the_same_title(site, owned):
         ("Star Wars: Episode 8 - Die letzten Jedi", "Star Wars: Episode VII - Das Erwachen der Macht"),
         ("Star Wars: The Mandalorian and Grogu", "Star Wars (Filmreihe)"),
         ("Fast & Furious Hobbs & Shaw", "Fast & Furious (2009)"),
+        ("Fast & Furious 7", "Fast & Furious (2009)"),
+        ("Rocky II", "Rocky (1976)"),
+        ("Creed III: Rocky's Legacy", "Creed - Rocky's Legacy (2015)"),
+        ("Apollo 13", "Apollo"),
     ],
 )
 def test_other_words_or_numbers_keep_titles_apart(site, owned):
