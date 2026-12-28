@@ -12,6 +12,8 @@ from aniworld.web import db, movie_fallback
         ("Joker 2 - Folie À Deux", "Joker 2: Folie À Deux"),
         ("Fast & Furious 7", "Fast and Furious 7"),
         ("Dune", "DUNE"),
+        ("Godzilla (2014)", "Godzilla"),
+        ("The Matrix 4 The Matrix: Resurrections", "The Matrix Resurrections"),
     ],
 )
 def test_the_same_film_under_another_spelling(wanted, offered):
@@ -25,6 +27,8 @@ def test_the_same_film_under_another_spelling(wanted, offered):
         ("Aquaman: Lost Kingdom", "Aquaman and the Lost Kingdom"),
         ("Aquaman", "Aquaman: Lost Kingdom"),
         ("Joker", "Joker 2"),
+        ("Joker 2: Folie à Deux", "Joker 3: Folie à Deux"),
+        ("Batman", "The Batman"),
     ],
 )
 def test_a_different_film_is_never_taken(wanted, offered):
@@ -93,7 +97,7 @@ def test_sites_already_tried_are_not_tried_again(monkeypatch):
     item = _failed_item("https://filmo.to/movies/joker", source="fallback:filmpalast,megakino")
 
     assert movie_fallback.requeue(item) is None
-    assert searched == ["kinox"]
+    assert set(searched) == {"kinox"}
     notes = json.loads(db.get_queue_item(item["id"])["errors"])
     assert notes[-1]["error"] == "No replacement source found on the other film sites"
 
@@ -111,3 +115,35 @@ def test_nothing_happens_while_switched_off_or_for_series(monkeypatch):
     anime = dict(film, series_url="https://aniworld.to/anime/stream/x")
     movie_fallback.after_failure(anime)
     assert started == []
+
+
+def test_the_title_is_searched_without_its_year_and_by_its_subtitle(monkeypatch):
+    searched = []
+
+    def search(site, term):
+        searched.append((site, term))
+        found = {"Resurrections": [("The Matrix Resurrections", "https://filmo/matrix")]}
+        return [{"title": t, "url": u} for t, u in found.get(term, []) if site == "filmo"]
+
+    monkeypatch.setattr(movie_fallback.sitesearch, "search", search)
+    title = "The Matrix 4 The Matrix: Resurrections"
+    assert movie_fallback.find_replacement(title, {"filmpalast"}) == ("filmo", "https://filmo/matrix")
+    assert ("megakino", title) in searched
+    assert ("megakino", "Resurrections") in searched
+    assert movie_fallback.search_terms("Godzilla (2014)") == ["Godzilla"]
+
+
+def test_a_year_in_the_title_picks_the_film_of_that_year(monkeypatch):
+    monkeypatch.setattr(
+        movie_fallback.sitesearch,
+        "search",
+        _hits(
+            {
+                "megakino": [("Godzilla", "https://m/1998")],
+                "filmo": [("Godzilla", "https://f/1998"), ("Godzilla", "https://f/2014")],
+            }
+        ),
+    )
+    years = {"https://m/1998": 1998, "https://f/1998": 1998, "https://f/2014": 2014}
+    monkeypatch.setattr(movie_fallback, "page_year", years.get)
+    assert movie_fallback.find_replacement("Godzilla (2014)", {"filmpalast"}) == ("filmo", "https://f/2014")
