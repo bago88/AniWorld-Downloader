@@ -614,6 +614,12 @@ class KinoxSeries:
         ]
 
     @property
+    def imdb_rating(self):
+        # <div class="IMDBRatingLabel">6.2 / 10 :: 2764 Votes
+        m = re.search(r'class="IMDBRatingLabel">\s*([\d.]+)\s*/\s*10', self._html)
+        return float(m.group(1)) if m else None
+
+    @property
     def language_labels(self):
         """Cheap, page-level language detection (kinox entries are single-lang)."""
         return [_detect_language(self._html, self.url, self.title)]

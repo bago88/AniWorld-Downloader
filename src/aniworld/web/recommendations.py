@@ -67,6 +67,7 @@ YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)\s*$")
 
 STATE_CANDIDATES = "candidates"
 STATE_MOVIES = "movies"
+STATE_MOVIE_PAGES = "movie_pages"
 STATE_FINISHED_AT = "finished_at"
 STATE_STARTED_AT = "started_at"
 
@@ -131,6 +132,14 @@ MOVIE_GENRE_SITES = (
     ("megakino", "fetch_megakino_genres", "query_megakino"),
 )
 MOVIE_REQUEST_PAUSE = 1.5
+# Each suggested movie's page is read once for all its genres and its rating
+MOVIE_PAGE_MAX_AGE = 30 * DAY
+# Pages read per scan; the rest follow in the next scan
+MAX_MOVIE_PAGES = 200
+# Movies rated below this (out of 10) are not suggested
+MIN_RATING = 5.5
+# The rank of a movie whose page shows no rating
+UNKNOWN_RATING = 5.0
 # The sites and Jellyfin name genres in German or English; one name each
 MOVIE_GENRES = {
     "Action": ("action",),
@@ -533,14 +542,23 @@ def _movie_entry(movie, weights, library_metas):
         **movie,
         "poster": media.proxy_image(movie.get("poster")),
         "genres": genres,
+        "rating": movie.get("rating"),
+        "rating_source": movie.get("rating_source"),
         "score": score(genres, weights) if weights else 0,
         "why": reasons(genres, weights, library_metas),
     }
 
 
+def movie_rank(entry):
+    """Genre match weighed by the rating: a good film beats an equal bad one."""
+    rating = entry.get("rating") or UNKNOWN_RATING
+    return (entry["score"] * (0.5 + rating / 20), rating)
+
+
 def _movie_section(owned, dismissed):
     weights, library_metas = movie_taste()
     new, for_you = [], []
+    low_rated = off_taste = 0
     for movie in db.get_recommendation_state(STATE_MOVIES) or ():
         if not site_enabled(movie["site"]) or movie["url"] in dismissed:
             continue
@@ -548,17 +566,24 @@ def _movie_section(owned, dismissed):
         if title in owned or YEAR_SUFFIX.sub("", title) in owned:
             continue
         entry = _movie_entry(movie, weights, library_metas)
+        if entry["rating"] is not None and entry["rating"] < MIN_RATING:
+            low_rated += 1
+            continue
+        if weights and entry["score"] < MIN_SCORE:
+            off_taste += 1
+            continue
         # Movies stored before genres were read carry no sources: they were new
         if "new" in movie.get("sources", ["new"]):
             new.append(entry)
-        elif entry["score"] >= MIN_SCORE:
+        else:
             for_you.append(entry)
-    if weights:
-        new.sort(key=lambda entry: -entry["score"])
-    for_you.sort(key=lambda entry: -entry["score"])
+    new.sort(key=movie_rank, reverse=True)
+    for_you.sort(key=movie_rank, reverse=True)
     return {
         "new": new,
         "for_you": for_you[:MAX_FOR_YOU],
+        "hidden": {"low_rated": low_rated, "off_taste": off_taste},
+        "min_rating": MIN_RATING,
         "taste": [
             {"genre": genre, "share": round(share * 100)}
             for genre, share in sorted(weights.items(), key=lambda item: -item[1])[:8]
@@ -820,6 +845,82 @@ def _genre_slugs(catalogue, site_key, list_name):
     return slugs
 
 
+def _rating(value):
+    try:
+        rating = float(str(value).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    return rating if 0 < rating <= 10 else None
+
+
+def read_movie_page(url):
+    """{genres, rating, rating_source} from a movie's page on its site.
+
+    The rating is IMDb's where the page shows it, else Kinopoisk's (MegaKino).
+    """
+    from ..entry import model_for_url
+
+    page = model_for_url(url)
+    # Kinox hands out an episode; the film's details are on its series page
+    if getattr(page, "genres", None) is None and hasattr(page, "series"):
+        page = page.series
+    genres = sorted(
+        {g for g in map(movie_genre, getattr(page, "genres", None) or ()) if g}
+    )
+    for name, source in (("imdb_rating", "IMDb"), ("kinopoisk_rating", "Kinopoisk")):
+        rating = _rating(getattr(page, name, None))
+        if rating:
+            return {"genres": genres, "rating": rating, "rating_source": source}
+    return {"genres": genres, "rating": None, "rating_source": None}
+
+
+def _movie_page_is_current(page, now):
+    if not page:
+        return False
+    max_age = ERROR_RETRY_AFTER if page.get("error") else MOVIE_PAGE_MAX_AGE
+    return now - page["read_at"] < max_age
+
+
+def read_movie_pages(movies, skip=()):
+    """Add the genres and rating of each movie's page, read at most once a month.
+
+    Movies in skip (owned or dismissed) are not read. Returns how many pages
+    were read.
+    """
+    pages = db.get_recommendation_state(STATE_MOVIE_PAGES) or {}
+    now = time.time()
+    due = [
+        movie
+        for movie in movies
+        if movie["url"] not in skip
+        and not _movie_page_is_current(pages.get(movie["url"]), now)
+    ][:MAX_MOVIE_PAGES]
+    _set_phase("movie_pages", total=len(due))
+    for movie in due:
+        with _scan.lock:
+            _scan.current = movie["title"]
+        _pause_movie_site()
+        try:
+            page = read_movie_page(movie["url"])
+        except Exception as exc:
+            logger.warning("Recommendations: %s not read: %s", movie["url"], exc)
+            page = {"error": str(exc)[:200]}
+        pages[movie["url"]] = {**page, "read_at": time.time()}
+        with _scan.lock:
+            _scan.done += 1
+    listed = {movie["url"] for movie in movies}
+    pages = {url: page for url, page in pages.items() if url in listed}
+    db.set_recommendation_state(STATE_MOVIE_PAGES, pages)
+    for movie in movies:
+        page = pages.get(movie["url"]) or {}
+        if page.get("error") or "genres" not in page:
+            continue
+        movie["genres"] = sorted(set(movie["genres"]) | set(page["genres"]))
+        movie["rating"] = page["rating"]
+        movie["rating_source"] = page["rating_source"]
+    return len(due)
+
+
 def find_movies(weights=None):
     """New movies from the shelves of the movie sites that are switched on,
     and with a movie taste the genre pages of its strongest genres.
@@ -990,10 +1091,19 @@ def run_scan():
         for site in active_sites():
             read += _scan_site(site, linked[site.key], candidates)
         _set_phase("movies")
-        db.set_recommendation_state(STATE_MOVIES, find_movies(movie_taste()[0]))
+        movies = find_movies(movie_taste()[0])
+        owned = _Owned(_library_names())
+        dismissed = {row["series_url"] for row in db.recommendation_dismissals()}
+        skip = dismissed | {
+            movie["url"]
+            for movie in movies
+            if movie["title"] in owned or YEAR_SUFFIX.sub("", movie["title"]) in owned
+        }
+        read += read_movie_pages(movies, skip)
+        db.set_recommendation_state(STATE_MOVIES, movies)
         db.set_recommendation_state(STATE_FINISHED_AT, time.time())
         logger.info(
-            "Recommendations: %d series pages read in %.0f s",
+            "Recommendations: %d series and movie pages read in %.0f s",
             read,
             time.monotonic() - started,
         )

@@ -3607,6 +3607,20 @@ body[data-modal="open"] .download-widget {
   color: var(--accent);
 }
 
+.rec-rating {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.rec-rating-good {
+  color: var(--success);
+}
+
+.rec-rating-weak {
+  color: var(--warning);
+}
+
 .rec-genres {
   display: flex;
   flex-wrap: wrap;

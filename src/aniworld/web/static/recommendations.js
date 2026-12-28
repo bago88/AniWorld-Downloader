@@ -118,9 +118,14 @@
       </article>`;
   }
 
+  const ratingClass = (rating) => (rating >= 7 ? "rec-rating-good" : rating >= 6 ? "" : "rec-rating-weak");
+
   function renderMovie(movie) {
     const score = movie.score
       ? `<div class="rec-score" title="${esc(t("rec.score_hint", "How well it matches your library"))}">${movie.score}%</div>`
+      : "";
+    const rating = movie.rating
+      ? `<span class="rec-rating ${ratingClass(movie.rating)}" title="${esc(t("rec.rating_hint", "{source} rating", { source: movie.rating_source }))}">★ ${movie.rating.toFixed(1)}</span>`
       : "";
     return `
       <article class="rec-card rec-card-movie" data-url="${esc(movie.url)}">
@@ -132,7 +137,7 @@
             <div class="rec-title" title="${esc(movie.title)}">${esc(movie.title)}</div>
             ${score}
           </div>
-          <div class="library-sub">${esc(movie.site_label)}</div>
+          <div class="library-sub">${esc(movie.site_label)} ${rating}</div>
           <div class="rec-genres">${(movie.genres || []).map((genre) => `<span class="rec-genre">${esc(genre)}</span>`).join("")}</div>
           ${movie.why ? why(movie) : ""}
           <div class="missing-actions">
@@ -185,6 +190,15 @@
       </section>`;
   }
 
+  function hiddenMovies(movies) {
+    const hidden = movies.hidden || {};
+    const notes = [];
+    if (hidden.off_taste) notes.push(t("rec.hidden_off_taste", "{n} movies outside your genres are hidden.", { n: hidden.off_taste }));
+    if (hidden.low_rated)
+      notes.push(t("rec.hidden_low_rated", "{n} movies rated below {min} are hidden.", { n: hidden.low_rated, min: movies.min_rating }));
+    return notes.length ? `<p class="hint">${esc(notes.join(" "))}</p>` : "";
+  }
+
   function renderMovies(movies, running) {
     const count = movies.new.length + movies.for_you.length;
     const body =
@@ -203,6 +217,7 @@
             ? t("rec.waiting", "Nothing found so far, still looking.")
             : t("rec.no_movies", "No new movies that are not in your library.")
         )}
+        ${hiddenMovies(movies)}
       </section>`;
   }
 
@@ -257,7 +272,8 @@
     library: () => t("rec.phase_library", "Reading your library"),
     catalogue: () => t("rec.phase_catalogue", "Reading the site's lists"),
     candidates: () => t("rec.phase_candidates", "Reading series pages"),
-    movies: () => t("rec.phase_movies", "Reading the movie sites")
+    movies: () => t("rec.phase_movies", "Reading the movie sites"),
+    movie_pages: () => t("rec.phase_movie_pages", "Reading genres and ratings of the movies")
   };
 
   function renderStatus(scan) {

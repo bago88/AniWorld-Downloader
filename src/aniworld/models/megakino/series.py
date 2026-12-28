@@ -548,7 +548,7 @@ class MegaKinoEpisode:
 
     def __extract_kinopoisk_rating(self):
         match = re.search(
-            r'<div\s+class=["\'][^"\']*pmovie__subrating--kp[^"\']*["\'][^>]*>.*?([0-9]+,[0-9]+)\s*</div>',
+            r'<div\s+class=["\'][^"\']*pmovie__subrating--kp[^"\']*["\'][^>]*>.*?([0-9]+[.,][0-9]+)\s*</div>',
             self._html,
             re.DOTALL,
         )

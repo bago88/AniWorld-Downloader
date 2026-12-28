@@ -246,6 +246,15 @@ def site(monkeypatch):
     monkeypatch.setattr(missing, "resolve_provider", resolve)
     monkeypatch.setattr(recommendations, "resolve_provider", resolve)
     monkeypatch.setattr(recommendations, "_catalogue", lambda: served.catalogue)
+    served.movie_pages = {}
+    served.movies_read = []
+
+    def read_movie_page(url):
+        served.movies_read.append(url)
+        page = served.movie_pages.get(url, {})
+        return {"genres": [], "rating": None, "rating_source": None, **page}
+
+    monkeypatch.setattr(recommendations, "read_movie_page", read_movie_page)
     return served
 
 
@@ -900,3 +909,133 @@ def test_movies_kept_before_genres_were_read_still_show_as_new(library, site):
     )
     movies = recommendations.overview()["movies"]
     assert [movie["title"] for movie in movies["new"]] == ["Old Entry"]
+
+
+# ---------------------------------------------------------------------------
+# Genres and rating from each movie's page
+# ---------------------------------------------------------------------------
+TWICE = MOVIE_DUPLICATE_CARD["url"]
+
+
+def _movie_titles(movies, group):
+    return [movie["title"] for movie in movies[group]]
+
+
+def test_a_new_movie_gets_its_genres_and_rating_from_its_page(
+    library, site, jellyfin_movies
+):
+    site.movie_pages[MOVIE] = {
+        "genres": ["Sci-Fi", "Horror"],
+        "rating": 7.4,
+        "rating_source": "Kinopoisk",
+    }
+    recommendations.request_scan()
+    movies = recommendations.overview()["movies"]
+    new = movies["new"][0]
+    assert new["title"] == "New Movie"
+    assert new["genres"] == ["Horror", "Sci-Fi"]
+    assert (new["rating"], new["rating_source"]) == (7.4, "Kinopoisk")
+    assert new["score"] >= recommendations.MIN_SCORE
+
+
+def test_new_movies_outside_the_movie_taste_are_hidden(library, site, jellyfin_movies):
+    (library / "Owned Movie.mkv").write_bytes(b"x")
+    site.movie_pages[MOVIE] = {"genres": ["Western"], "rating": 8.0}
+    recommendations.request_scan()
+    movies = recommendations.overview()["movies"]
+    assert _movie_titles(movies, "new") == []
+    assert movies["hidden"]["off_taste"] == 1
+
+
+def test_badly_rated_movies_are_hidden(library, site, jellyfin_movies):
+    site.movie_pages[MOVIE_SCIFI] = {"genres": ["Sci-Fi"], "rating": 3.9}
+    recommendations.request_scan()
+    movies = recommendations.overview()["movies"]
+    assert "Space Film" not in _movie_titles(movies, "for_you")
+    assert movies["hidden"]["low_rated"] == 1
+
+
+def test_the_better_rated_of_two_equal_matches_comes_first(
+    library, site, jellyfin_movies
+):
+    site.movie_pages[MOVIE_SCIFI] = {"genres": ["Sci-Fi"], "rating": 6.0}
+    site.movie_pages[TWICE] = {"genres": ["Sci-Fi"], "rating": 8.1}
+    recommendations.request_scan()
+    movies = recommendations.overview()["movies"]
+    assert _movie_titles(movies, "for_you") == ["Twice (2024)", "Space Film"]
+
+
+def test_a_movie_page_is_read_once_a_month(library, site, jellyfin_movies):
+    (library / "Owned Movie.mkv").write_bytes(b"x")
+    recommendations.request_scan()
+    assert sorted(site.movies_read) == sorted([MOVIE, MOVIE_SCIFI, TWICE])
+    site.movies_read.clear()
+    recommendations.request_scan(force=True)
+    assert site.movies_read == []
+
+
+def test_owned_movies_are_not_read(library, site, jellyfin_movies):
+    (library / "Owned Movie.mkv").write_bytes(b"x")
+    recommendations.request_scan()
+    assert MOVIE_OWNED not in site.movies_read
+
+
+def test_a_failed_movie_page_is_tried_again_later(
+    library, site, jellyfin_movies, monkeypatch
+):
+    def broken(url):
+        raise RuntimeError("blocked")
+
+    monkeypatch.setattr(recommendations, "read_movie_page", broken)
+    recommendations.request_scan()
+    pages = db.get_recommendation_state(recommendations.STATE_MOVIE_PAGES)
+    assert pages[MOVIE]["error"] == "blocked"
+    # Space Film still counts by the genre page it was found on
+    movies = recommendations.overview()["movies"]
+    assert "Space Film" in _movie_titles(movies, "for_you")
+
+
+def test_the_page_names_genres_once_and_prefers_the_imdb_rating(monkeypatch):
+    import aniworld.entry
+
+    kinox_series = SimpleNamespace(
+        genres=["Science Fiction", "Englisch", "Action"], imdb_rating=6.2
+    )
+    pages = {
+        "kinox": SimpleNamespace(series=kinox_series),
+        "megakino": SimpleNamespace(genres=["Drama"], kinopoisk_rating="6,4"),
+    }
+    monkeypatch.setattr(aniworld.entry, "model_for_url", pages.get)
+    assert recommendations.read_movie_page("kinox") == {
+        "genres": ["Action", "Sci-Fi"],
+        "rating": 6.2,
+        "rating_source": "IMDb",
+    }
+    assert recommendations.read_movie_page("megakino") == {
+        "genres": ["Drama"],
+        "rating": 6.4,
+        "rating_source": "Kinopoisk",
+    }
+
+
+def test_kinox_shows_the_imdb_rating():
+    from aniworld.models.kinox.series import KinoxSeries
+
+    series = KinoxSeries.__new__(KinoxSeries)
+    series._KinoxSeries__html = (
+        '<div class="IMDBRatingLabel">6.2\n / 10 :: 2764 Votes</div>'
+    )
+    assert series.imdb_rating == 6.2
+
+
+def test_megakino_shows_the_kinopoisk_rating_with_a_dot():
+    from aniworld.models.megakino.series import MegaKinoEpisode
+
+    series = MegaKinoEpisode.__new__(MegaKinoEpisode)
+    html = (
+        '<div class="pmovie__subrating pmovie__subrating--kp">'
+        '<img src="/templates/popcornie-dark/images/no-img.png" alt="">6.4</div>'
+    )
+    series._MegaKinoEpisode__html = html
+    series._MegaKinoEpisode__kinopoisk_rating = None
+    assert series.kinopoisk_rating == "6.4"
