@@ -366,7 +366,9 @@
         const title = decodeEntities(item.title);
         const badge = isDownloaded(title)
           ? '<span class="downloaded-badge">&#10003;</span>'
-          : "";
+          : isWatched(item.url)
+            ? watchedBadge()
+            : "";
         const subtitle = item.genre
           ? `<div class="subtitle">${esc(item.genre)}</div>`
           : "";
@@ -420,9 +422,57 @@
     const found = new Set(owned);
     document.querySelectorAll(".poster-card").forEach((card) => {
       if (found.has(card.dataset.url) && !card.querySelector(".downloaded-badge")) {
+        card.querySelector(".watched-badge")?.remove();
         card.insertAdjacentHTML("afterbegin", '<span class="downloaded-badge">&#10003;</span>');
       }
     });
+  }
+
+  /* Series on the watchlist get a yellow check until they are on disk */
+  let watchedSeries = new Set();
+
+  // aniworld.to/anime/stream/<slug>/staffel-1 and s.to/serie/<slug> name the same series
+  function seriesKey(url) {
+    const match = /\/\/(?:www\.)?([^/]+)\/(anime|serie)\/(?:stream\/)?([^/?#]+)/i.exec(url || "");
+    if (!match) return "";
+    const site = /aniworld/i.test(match[1]) ? "aniworld" : "sto";
+    return `${site}/${match[3].toLowerCase()}`;
+  }
+
+  function isWatched(url) {
+    const key = seriesKey(url);
+    return Boolean(key) && watchedSeries.has(key);
+  }
+
+  function watchedBadge() {
+    const label = esc(t("rec.watchlist", "On the watchlist"));
+    return `<span class="watched-badge" title="${label}" aria-label="${label}">&#10003;</span>`;
+  }
+
+  function markWatchedCards() {
+    document.querySelectorAll(".poster-card").forEach((card) => {
+      if (card.querySelector(".downloaded-badge, .watched-badge")) return;
+      if (isWatched(card.dataset.url)) card.insertAdjacentHTML("afterbegin", watchedBadge());
+    });
+  }
+
+  async function loadWatchedSeries() {
+    if (!window.WATCHLIST_ENABLED) return;
+    try {
+      const data = await apiFetch("/api/watchlist");
+      watchedSeries = new Set((data.entries || []).map((entry) => seriesKey(entry.series_url)).filter(Boolean));
+    } catch (e) {
+      return;
+    }
+    markWatchedCards();
+  }
+
+  function showWatchState() {
+    const watched = isWatched(seriesUrl);
+    watchSeriesBtn.disabled = watched;
+    watchSeriesBtn.textContent = watched
+      ? t("rec.watchlist", "On the watchlist")
+      : t("index.watch", "Watch for it");
   }
 
   document.addEventListener("click", (event) => {
@@ -764,6 +814,9 @@
         title: seriesTitle
       });
       showToast(t("rec.watched_toast", "On the watchlist"));
+      watchedSeries.add(seriesKey(seriesUrl));
+      showWatchState();
+      markWatchedCards();
     } catch (error) {
       showToast(error.message);
       watchSeriesBtn.disabled = false;
@@ -786,7 +839,7 @@
     // Only these sites report which episodes are already on disk
     downloadMissingBtn.hidden = !["aniworld", "sto"].includes(currentSite);
     watchSeriesBtn.hidden = !(window.WATCHLIST_ENABLED && ["aniworld", "sto"].includes(currentSite));
-    watchSeriesBtn.disabled = false;
+    showWatchState();
     if (!fixed && !manga) {
       rebuildLanguageOptions();
       fillProviderSelect(["megakino", "moflix"].includes(currentSite) ? [] : window.STATIC_PROVIDERS);
@@ -1334,6 +1387,7 @@
     return true;
   }
 
+  loadWatchedSeries();
   loadDownloadedFolders().then(() => {
     if (!openLinkedSeries() && !openLinkedSearch()) switchSite(firstSite());
   });
